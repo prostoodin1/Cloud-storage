@@ -1,5 +1,8 @@
 import hashlib
+import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
@@ -116,7 +119,94 @@ def test_browser_resumes_upload_and_checks_received_chunk(web):
     assert second.headers["Upload-Offset"] == "10"
     completed = client.post(url + "/complete", headers=headers)
     assert completed.status_code == 200, completed.text
+    assert client.get(url + "/chunk-digest?offset=5&length=5").json() == {
+        "sha256": hashlib.sha256(b"world").hexdigest()
+    }
     assert client.get(base + "/files/resume.txt").content == b"helloworld"
+
+
+def test_upload_status_waits_for_chunk_commit(web, monkeypatch):
+    app, client, code = web
+    _, headers = pair(client, code)
+    session = client.get("/v1/web/session").json()
+    assert session["max_upload_bytes"] == app.state.runtime.config.max_upload_bytes
+    space = client.get("/v1/spaces").json()[0]["id"]
+    created = client.post(
+        f"/v1/spaces/{space}/uploads",
+        headers=headers,
+        json={"logical_path": "concurrent.bin", "size_bytes": 4},
+    ).raise_for_status()
+    url = f"/v1/uploads/{created.json()['id']}"
+    chunk_headers = {
+        **headers,
+        "Content-Type": "application/offset+octet-stream",
+        "Upload-Offset": "0",
+    }
+    writing, release = threading.Event(), threading.Event()
+    polling, poll_finished = threading.Event(), threading.Event()
+    original_fsync = os.fsync
+    storage = app.state.runtime.storage
+    original_status = storage.get_resumable_upload
+
+    def pause_after_write(descriptor):
+        original_fsync(descriptor)
+        if os.fstat(descriptor).st_size == 4:
+            writing.set()
+            assert release.wait(5)
+
+    def observe_status(upload_id, user_id):
+        if writing.is_set():
+            polling.set()
+        try:
+            return original_status(upload_id, user_id)
+        finally:
+            if polling.is_set():
+                poll_finished.set()
+
+    monkeypatch.setattr(os, "fsync", pause_after_write)
+    monkeypatch.setattr(storage, "get_resumable_upload", observe_status)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        upload = pool.submit(client.patch, url, headers=chunk_headers, content=b"data")
+        try:
+            assert writing.wait(5)
+            status = pool.submit(client.get, url)
+            assert polling.wait(5)
+            assert not poll_finished.wait(0.1)
+        finally:
+            release.set()
+        assert upload.result(5).raise_for_status().headers["Upload-Offset"] == "4"
+        assert status.result(5).raise_for_status().headers["Upload-Offset"] == "4"
+
+
+def test_retry_discards_bytes_written_before_failed_chunk_commit(web, monkeypatch):
+    _, client, code = web
+    _, headers = pair(client, code)
+    space = client.get("/v1/spaces").json()[0]["id"]
+    base = f"/v1/spaces/{space}"
+    created = client.post(
+        base + "/uploads",
+        headers=headers,
+        json={"logical_path": "retry.bin", "size_bytes": 4},
+    ).raise_for_status()
+    url = f"/v1/uploads/{created.json()['id']}"
+    chunk_headers = {
+        **headers,
+        "Content-Type": "application/offset+octet-stream",
+        "Upload-Offset": "0",
+    }
+
+    def fail_sync(_descriptor):
+        raise OSError("simulated failure before SQLite commit")
+
+    with monkeypatch.context() as failed:
+        failed.setattr(os, "fsync", fail_sync)
+        assert client.patch(url, headers=chunk_headers, content=b"junk").status_code == 503
+    assert client.get(url).raise_for_status().headers["Upload-Offset"] == "0"
+    assert client.patch(url, headers=chunk_headers, content=b"data").raise_for_status().headers[
+        "Upload-Offset"
+    ] == "4"
+    client.post(url + "/complete", headers=headers).raise_for_status()
+    assert client.get(base + "/files/retry.bin").content == b"data"
 
 
 def test_expired_browser_upload_counts_as_one_terminal_failure(web):

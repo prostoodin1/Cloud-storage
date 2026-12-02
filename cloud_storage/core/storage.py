@@ -663,6 +663,14 @@ class StorageService:
         upload_id: str,
         user_id: str,
     ) -> ResumableUploadRecord:
+        # A status poll can reconcile a staged file after restart. Serialize it
+        # with PATCH so it cannot change the offset during a live disk write.
+        with self._resumable_lock(upload_id):
+            return self._get_resumable_upload(upload_id, user_id)
+
+    def _get_resumable_upload(
+        self, upload_id: str, user_id: str,
+    ) -> ResumableUploadRecord:
         with self.database.connection() as connection:
             row = connection.execute(
                 "SELECT * FROM upload_sessions WHERE id = ? AND user_id = ?",
@@ -696,13 +704,17 @@ class StorageService:
             actual_size = path.stat().st_size
             if actual_size > record.expected_size:
                 raise ConflictError("partial upload exceeds expected size")
-            if actual_size != record.received_bytes:
+            if actual_size < record.received_bytes:
                 with self.database.transaction() as connection:
                     connection.execute(
                         "UPDATE upload_sessions SET received_bytes = ?, updated_at = ? WHERE id = ?",
                         (actual_size, utc_text(), record.id),
                     )
-                return self.get_resumable_upload(upload_id, user_id)
+                    connection.execute(
+                        "UPDATE transfer_jobs SET network_bytes = ?, updated_at = ? WHERE id = ?",
+                        (actual_size, utc_text(), record.id),
+                    )
+                return self._get_resumable_upload(upload_id, user_id)
         return record
 
     def resumable_chunk_digest(
@@ -711,9 +723,16 @@ class StorageService:
         with self._resumable_lock(upload_id):
             record = self.get_resumable_upload(upload_id, user_id)
             self.repository.require_space_permission(record.space_id, user_id, capability="upload")
-            if record.status != "active" or offset + length > record.received_bytes:
+            if offset + length > record.received_bytes:
                 raise ConflictError("requested range is not available in the partial upload")
-            with self._resumable_path(record).open("rb") as handle:
+            if record.status == "completed":
+                result = self._committed_inbound_result(upload_id)
+                if result is None or result.id != record.result_file_id:
+                    raise NotFoundError("completed upload is no longer available")
+                path = self._inbound_destination(self.get_transfer(upload_id))
+            else:
+                path = self._resumable_path(record)
+            with path.open("rb") as handle:
                 handle.seek(offset)
                 payload = handle.read(length)
             if len(payload) != length:
@@ -742,8 +761,13 @@ class StorageService:
             path = self._resumable_path(record)
             with path.open("r+b") as handle:
                 handle.seek(0, os.SEEK_END)
-                if handle.tell() != offset:
+                if handle.tell() < offset:
                     raise ConflictError("partial upload size changed unexpectedly")
+                if handle.tell() > offset:
+                    # Bytes past the committed offset may come from a failed
+                    # write or a process that stopped before committing SQLite.
+                    handle.truncate(offset)
+                    handle.seek(offset)
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -770,7 +794,7 @@ class StorageService:
                     "UPDATE transfer_jobs SET network_bytes = ?, updated_at = ? WHERE id = ?",
                     (offset + len(payload), utc_text(now), upload_id),
                 )
-        return self.get_resumable_upload(upload_id, user_id)
+            return self._get_resumable_upload(upload_id, user_id)
 
     def complete_resumable_upload(
         self,

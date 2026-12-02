@@ -243,6 +243,7 @@ class BrowserAccess:
                 "device": asdict(device),
                 "csrf": self.fingerprint(request.cookies[COOKIE], "web-csrf"),
                 "server_name": self.runtime.config.server_name,
+                "max_upload_bytes": self.runtime.config.max_upload_bytes,
             }
 
         @app.post("/v1/web/logout", tags=["browser"])

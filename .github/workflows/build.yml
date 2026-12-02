@@ -35,6 +35,13 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows'
+        with:
+          node-version: "24"
+      - name: Test web upload recovery
+        if: runner.os == 'Windows'
+        run: node --test tests/test_web_upload.cjs
       - name: Test native Go Core
         working-directory: core_go
         run: go test ./...

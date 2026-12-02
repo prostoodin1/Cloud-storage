@@ -426,7 +426,7 @@ class DashboardPage(QWidget):
         if not online:
             text = "Нет ответа от сервера. Возможность загрузки не проверена."
         elif not readiness:
-            text = "⚠ Проверка хранилища недоступна. Проверьте связь с ядром и версии программ."
+            text = "⚠ Проверка хранилища недоступна. Проверьте состояние хранилища и версии программ."
         elif readiness.get("ready") is True:
             text = "✓ По объёму хранилище готово к записи. Права и квоты проверяются отдельно."
         else:
@@ -467,9 +467,9 @@ class DashboardPage(QWidget):
         free = sum(item.free_bytes for item in configured if item.available)
 
         if core_health:
-            self.server_card.set_value("Сервер отвечает", "Локальный API доступен")
+            self.server_card.set_value("Сервер доступен", "Хранилище работает в фоне")
         elif settings.setup_complete:
-            self.server_card.set_value("Нет ответа от сервера", "Проверьте запуск в настройках")
+            self.server_card.set_value("Подключаем хранилище", "Статус обновится автоматически")
         else:
             self.server_card.set_value("Ожидает настройки", "Безопасный режим")
         self.setup_banner.setVisible(not settings.setup_complete and self.setup_banner.isVisible())
@@ -816,8 +816,6 @@ class SettingsPage(QWidget):
     save_requested = Signal(dict)
     advanced_mode_changed = Signal(bool)
     refresh_requested = Signal()
-    core_start_requested = Signal()
-    core_stop_requested = Signal()
     core_refresh_requested = Signal()
     add_user_requested = Signal()
     invitation_requested = Signal(str, str)
@@ -936,8 +934,6 @@ class SettingsPage(QWidget):
         self.config_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.server_state_label: QLabel | None = None
         self.connection_panel: ConnectionCodePanel | None = None
-        self.core_start_button: QPushButton | None = None
-        self.core_stop_button: QPushButton | None = None
         self.server_mode_label: QLabel | None = None
         self.server_mode_detail: QLabel | None = None
         self.read_only_button: QPushButton | None = None
@@ -1073,10 +1069,6 @@ class SettingsPage(QWidget):
         online = health is not None
         if self.connection_panel is not None:
             self.connection_panel.set_data(health, users, tunnels)
-        if self.core_start_button is not None:
-            self.core_start_button.setEnabled(not online)
-        if self.core_stop_button is not None:
-            self.core_stop_button.setEnabled(online)
         mode = (server_mode or {}).get("mode", "normal")
         read_only = online and mode == "read_only"
         if self.server_mode_label is not None:
@@ -1113,7 +1105,7 @@ class SettingsPage(QWidget):
                 if online and not critical
                 else f"Требуется внимание · критических инцидентов: {critical}"
                 if online
-                else "Ядро выключено — проверка недоступна"
+                else "Хранилище пока недоступно"
             )
             self.security_overall_label.setStyleSheet(
                 "color: #43c778; font-weight: 700;"
@@ -1169,7 +1161,7 @@ class SettingsPage(QWidget):
             writable_roots = sum(bool(item.get("write_enabled", True)) for item in roots)
             backup_roots = sum(item.get("purpose") == "backup" for item in roots)
             self.storage_status_label.setText(
-                f"Ядро: {'работает' if online else 'выключено'}\n"
+                f"Хранилище: {'доступно' if online else 'недоступно'}\n"
                 f"Активных путей хранения: {len(roots)} · с записью: {writable_roots}\n"
                 f"Путей резервных копий: {backup_roots}"
             )
@@ -1198,7 +1190,7 @@ class SettingsPage(QWidget):
                 self.lan_status_label.setText("HTTPS включён")
                 self.lan_status_label.setStyleSheet("color: #43c778; font-weight: 700;")
             elif self._current_settings.lan_enabled and online:
-                self.lan_status_label.setText("Требуется перезапуск ядра")
+                self.lan_status_label.setText("Требуется применить настройки сети")
                 self.lan_status_label.setStyleSheet("color: #f5bd4f; font-weight: 700;")
             else:
                 self.lan_status_label.setText("Выключен")
@@ -1224,7 +1216,7 @@ class SettingsPage(QWidget):
                 self.remote_status_label.setText(f"HTTPS включён{pairing}")
                 self.remote_status_label.setStyleSheet("color: #43c778; font-weight: 700;")
             elif self._current_settings.remote_enabled and online:
-                self.remote_status_label.setText("Требуется перезапуск ядра")
+                self.remote_status_label.setText("Требуется применить настройки сети")
                 self.remote_status_label.setStyleSheet("color: #f5bd4f; font-weight: 700;")
             else:
                 self.remote_status_label.setText("Выключен")
@@ -1331,7 +1323,7 @@ class SettingsPage(QWidget):
             clear_layout(self.users_rows)
             if not online:
                 self._add_muted(
-                    self.users_rows, "Запустите серверное ядро, чтобы управлять пользователями."
+                    self.users_rows, "Управление пользователями появится после подключения к хранилищу."
                 )
             elif not users:
                 self._add_muted(self.users_rows, "Пользователей пока нет.")
@@ -1379,7 +1371,7 @@ class SettingsPage(QWidget):
         if self.pending_device_rows is not None:
             clear_layout(self.pending_device_rows)
             if not online:
-                self._add_muted(self.pending_device_rows, "Серверное ядро выключено.")
+                self._add_muted(self.pending_device_rows, "Хранилище пока недоступно.")
             elif not pending:
                 self._add_muted(self.pending_device_rows, "Новых запросов на подключение нет.")
             for device in pending:
@@ -1402,7 +1394,7 @@ class SettingsPage(QWidget):
             if not events:
                 self._add_muted(
                     self.log_rows,
-                    "Событий Core пока нет. Они появятся после запуска ядра и первых действий.",
+                    "События появятся после подключения хранилища и первых действий.",
                 )
             for event in events:
                 label = QLabel(
@@ -2310,16 +2302,8 @@ class SettingsPage(QWidget):
             form.addRow("Состояние", self.server_state_label)
             layout.addLayout(form)
             controls = QHBoxLayout()
-            self.core_start_button = QPushButton("Запустить сервер")
-            self.core_start_button.setProperty("primary", True)
-            self.core_start_button.clicked.connect(self.core_start_requested)
-            self.core_stop_button = QPushButton("Остановить сервер")
-            self.core_stop_button.setEnabled(False)
-            self.core_stop_button.clicked.connect(self.core_stop_requested)
             refresh_core = QPushButton("Обновить состояние")
             refresh_core.clicked.connect(self.core_refresh_requested)
-            controls.addWidget(self.core_start_button)
-            controls.addWidget(self.core_stop_button)
             controls.addWidget(refresh_core)
             controls.addStretch()
             layout.addLayout(controls)
@@ -2602,7 +2586,7 @@ class SettingsPage(QWidget):
             ):
                 tab = QWidget()
                 tab_layout = QVBoxLayout(tab)
-                status_label = QLabel("Ядро не опрошено")
+                status_label = QLabel("Проверяем состояние хранилища…")
                 status_label.setWordWrap(True)
                 status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 setattr(self, attribute, status_label)
@@ -2646,7 +2630,7 @@ class SettingsPage(QWidget):
             scan_controls.addStretch()
             layout.addLayout(scan_controls)
         elif name == "Хранилище":
-            self.storage_status_label = QLabel("Ядро ещё не опрошено")
+            self.storage_status_label = QLabel("Проверяем состояние хранилища…")
             self.storage_status_label.setWordWrap(True)
             self.storage_status_label.setProperty("emptyState", True)
             layout.addWidget(self.storage_status_label)
@@ -2715,7 +2699,7 @@ class SettingsPage(QWidget):
             disk_controls.addStretch()
             layout.addLayout(disk_controls)
         elif name == "Права доступа":
-            self.access_status_label = QLabel("Ядро ещё не опрошено")
+            self.access_status_label = QLabel("Проверяем состояние хранилища…")
             self.access_status_label.setWordWrap(True)
             self.access_status_label.setProperty("emptyState", True)
             layout.addWidget(self.access_status_label)

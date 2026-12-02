@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -69,6 +70,7 @@ from cloud_storage.ui.dialogs import (
 )
 from cloud_storage.ui.launcher import ManagerLauncher
 from cloud_storage.ui.navigation import NavigationCapsule
+from cloud_storage.ui.network_share_page import NetworkSharePage
 from cloud_storage.ui.pages import DashboardPage, DisksPage, SettingsPage
 from cloud_storage.ui.transfer_page import TransfersPage
 from cloud_storage.ui.update_page import UpdatePage
@@ -101,14 +103,18 @@ class _StartupSignals(QObject):
 
 
 class _StartupTask(QRunnable):
-    def __init__(self, client: CoreClient, disks: DiskService) -> None:
+    def __init__(self, supervisor: CoreSupervisor, disks: DiskService) -> None:
         super().__init__()
-        self.client = client
+        self.supervisor = supervisor
         self.disks = disks
         self.signals = _StartupSignals()
 
     def run(self) -> None:
-        health = self.client.try_health()
+        self.signals.stage.emit("Подключаемся к хранилищу…")
+        try:
+            health = self.supervisor.ensure_available()
+        except (CoreApiError, CoreUnavailable, OSError):
+            health = None
         self.signals.stage.emit("Проверяем накопители…")
         try:
             disks = self.disks.discover()
@@ -224,6 +230,7 @@ class MainWindow(QMainWindow):
         self._setup_banner_hidden = False
         self._nav_actions: list[QAction] = []
         self._nav_pages: list[QWidget] = []
+        self._primary_navigation: dict[QWidget, QPushButton] = {}
         self._health_task: _CoreHealthTask | None = None
         self._startup_task: _StartupTask | None = None
         self._startup_needs_refresh = False
@@ -244,11 +251,17 @@ class MainWindow(QMainWindow):
             self._show_page(self.dashboard_page)
 
     def _start_launcher(self) -> None:
-        task = _StartupTask(self.core_client, self.disk_service)
+        task = _StartupTask(self.core_supervisor, self.disk_service)
         self._startup_task = task
         task.signals.stage.connect(self.launcher.stage.setText)
         task.signals.completed.connect(self._finish_launcher)
         QThreadPool.globalInstance().start(task)
+        QTimer.singleShot(1500, self._open_workspace_during_startup)
+
+    def _open_workspace_during_startup(self) -> None:
+        if self._startup_task is not None and self.screens.currentWidget() is self.launcher:
+            self._show_page(self.dashboard_page)
+            self.statusBar().showMessage("Подключаем хранилище в фоне…")
 
     def _finish_launcher(self, health: object, disks: object, error: str) -> None:
         self._startup_task = None
@@ -259,11 +272,16 @@ class MainWindow(QMainWindow):
             self.audit.record("disk.scan.failed", f"Ошибка обнаружения дисков: {error}", "warning")
         message = (
             "Не удалось проверить накопители. Откройте «Диски» для повторной проверки."
-            if error else "Сервер пока не отвечает. Откройте «Главную», чтобы проверить состояние."
+            if error else "Хранилище пока недоступно. Статус обновится автоматически."
             if self.core_health is None else ""
         )
         self._startup_needs_refresh = True
-        self._show_page(self.dashboard_page)
+        current_page = (
+            self.stack.currentWidget() if self.screens.currentWidget() is self.workspace
+            else self.dashboard_page
+        )
+        self._show_page(current_page)
+        self.statusBar().clearMessage()
         if message:
             self.statusBar().showMessage(message, 10000)
         self._reset_refresh_timer()
@@ -307,13 +325,14 @@ class MainWindow(QMainWindow):
         self.page_opacity.setEnabled(False)
         self.stack.setGraphicsEffect(self.page_opacity)
         self.page_transition = QPropertyAnimation(self.page_opacity, b"opacity", self)
-        self.page_transition.setDuration(155)
+        self.page_transition.setDuration(190)
         self.page_transition.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.page_transition.setStartValue(0.72)
+        self.page_transition.setStartValue(0.60)
         self.page_transition.setEndValue(1.0)
         self.page_transition.finished.connect(lambda: self.page_opacity.setEnabled(False))
         self.dashboard_page = DashboardPage()
         self.connection_page = ConnectionPage()
+        self.network_share_page = NetworkSharePage()
         self.disks_page = DisksPage()
         self.transfers_page = TransfersPage("all")
         self.receive_page = self.transfers_page
@@ -329,7 +348,7 @@ class MainWindow(QMainWindow):
         self.help_page = HelpPage(self.knowledge, "server")
         self.help_page.open_logs_requested.connect(self.open_logs_directory)
         self.quick_navigation = NavigationCapsule()
-        self.quick_navigation.set_current_section("Главная")
+        self.quick_navigation.setText("Ещё  ▴")
         self.navigation_menu = self.quick_navigation.navigation_menu
         for label, page in (
             ("Главная", self.dashboard_page),
@@ -340,6 +359,7 @@ class MainWindow(QMainWindow):
             ("Обновления", self.update_page),
             ("Помощь", self.help_page),
             ("Система", self.control_page),
+            ("Сетевой диск", self.network_share_page),
         ):
             page.setProperty("navigationTitle", label)
             action = self.navigation_menu.addAction(label)
@@ -350,7 +370,25 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         self._nav_actions[0].setChecked(True)
         layout.addWidget(self.stack, 1)
-        layout.addWidget(self.quick_navigation, alignment=Qt.AlignmentFlag.AlignHCenter)
+        navigation = QHBoxLayout()
+        navigation.addStretch()
+        for page in (
+            self.dashboard_page, self.connection_page, self.disks_page,
+            self.network_share_page, self.transfers_page,
+        ):
+            button = QPushButton(page.property("navigationTitle"))
+            button.setCheckable(True)
+            button.setMinimumHeight(44)
+            button.setStyleSheet(
+                "QPushButton:checked { color: #f2cf8b; background: #29323e;"
+                " border-color: #b89655; }"
+            )
+            button.clicked.connect(lambda _checked=False, target=page: self._show_page(target))
+            self._primary_navigation[page] = button
+            navigation.addWidget(button)
+        navigation.addWidget(self.quick_navigation)
+        navigation.addStretch()
+        layout.addLayout(navigation)
 
     def _connect_pages(self) -> None:
         self.dashboard_page.setup_requested.connect(self.open_setup)
@@ -405,8 +443,6 @@ class MainWindow(QMainWindow):
         self.settings_page.save_requested.connect(self.save_general_settings)
         self.settings_page.advanced_mode_changed.connect(self.save_advanced_mode)
         self.settings_page.refresh_requested.connect(self.refresh_disks)
-        self.settings_page.core_start_requested.connect(self.start_core)
-        self.settings_page.core_stop_requested.connect(self.stop_core)
         self.settings_page.core_refresh_requested.connect(self.refresh_core)
         self.settings_page.dynamic_target_requested.connect(self.select_pairing_user)
         self.settings_page.add_user_requested.connect(self.add_user)
@@ -519,12 +555,16 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         if changed and self.isVisible() and QApplication.isEffectEnabled(Qt.UIEffect.UI_FadeMenu):
             self.page_transition.stop()
-            self.page_opacity.setOpacity(0.72)
+            self.page_opacity.setOpacity(0.60)
             self.page_opacity.setEnabled(True)
             self.page_transition.start()
         for action, target in zip(self._nav_actions, self._nav_pages, strict=True):
             action.setChecked(target is page)
-        self.quick_navigation.set_current_section(page.property("navigationTitle"))
+        for target, button in self._primary_navigation.items():
+            button.setChecked(target is page)
+        self.quick_navigation.setAccessibleDescription(
+            f"Текущий раздел: {page.property('navigationTitle')}"
+        )
         if self._startup_needs_refresh:
             self._startup_needs_refresh = False
             QTimer.singleShot(0, self.refresh_core)
@@ -669,7 +709,7 @@ class MainWindow(QMainWindow):
                     and dynamic_pairing.get("user_id") != self._pairing_user_id
                 ):
                     dynamic_pairing = {
-                        "error": "Для кода выбранного пользователя обновите ядро сервера."
+                        "error": "Для кода выбранного пользователя обновите приложение на сервере."
                     }
             except CoreApiError as exc:
                 dynamic_pairing = {"error": exc.detail}
@@ -867,49 +907,9 @@ class MainWindow(QMainWindow):
     def _health_poll_finished(self) -> None:
         self._health_task = None
 
-    def start_core(self) -> None:
-        try:
-            health = self.core_supervisor.start()
-        except (CoreApiError, CoreUnavailable, OSError) as exc:
-            self.audit.record("core.start.failed", f"Ядро не запущено: {exc}", "error")
-            QMessageBox.critical(
-                self,
-                "Ядро не запущено",
-                f"{exc}\n\nПодробный журнал: {self.core_client.config.log_path}",
-            )
-            return
-        self.audit.record("core.started", f"Серверное ядро {health.get('version', '')} запущено")
-        self.core_health = health
-        self._sync_storage_roots(show_errors=True)
-        self.refresh_core()
-
-    def stop_core(self) -> None:
-        response = QMessageBox.question(
-            self,
-            "Остановить серверное ядро?",
-            "Новые подключения и файловые операции станут недоступны. Файлы и настройки "
-            "останутся на месте.",
-        )
-        if response != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            stopped = self.core_supervisor.stop()
-        except (CoreApiError, CoreUnavailable, OSError) as exc:
-            QMessageBox.warning(self, "Не удалось остановить ядро", str(exc))
-            return
-        if not stopped:
-            QMessageBox.warning(
-                self,
-                "Ядро ещё работает",
-                "Безопасное завершение не закончилось вовремя. Принудительная остановка не выполнялась.",
-            )
-            return
-        self.audit.record("core.stopped", "Серверное ядро безопасно остановлено")
-        self.refresh_core()
-
     def add_user(self) -> None:
         if not self.core_health:
-            QMessageBox.information(self, "Ядро выключено", "Сначала запустите серверное ядро.")
+            self.statusBar().showMessage("Хранилище пока недоступно. Повторите чуть позже.", 6000)
             return
         dialog = CreateUserDialog(self.core_spaces, self)
         if not dialog.exec():
@@ -950,7 +950,7 @@ class MainWindow(QMainWindow):
 
     def create_space(self) -> None:
         if not self.core_health:
-            QMessageBox.information(self, "Ядро выключено", "Сначала запустите серверное ядро.")
+            self.statusBar().showMessage("Хранилище пока недоступно. Повторите чуть позже.", 6000)
             return
         dialog = SpaceDialog(self.core_storage_roots, parent=self)
         if not dialog.exec():
@@ -2084,7 +2084,7 @@ class MainWindow(QMainWindow):
 
     def export_support_bundle(self) -> None:
         if not self.core_health:
-            QMessageBox.information(self, "Ядро выключено", "Сначала запустите серверное ядро.")
+            self.statusBar().showMessage("Хранилище пока недоступно. Повторите чуть позже.", 6000)
             return
         suggested = (
             Path.home()
@@ -2692,17 +2692,18 @@ class MainWindow(QMainWindow):
             try:
                 stopped = self.core_supervisor.stop()
             except (CoreApiError, CoreUnavailable, OSError) as exc:
+                self.audit.record("storage.stop.failed", str(exc), "warning")
                 QMessageBox.warning(
                     self,
                     "Настройки сети не применены",
-                    f"Не удалось безопасно остановить ядро: {exc}",
+                    "Хранилище занято. Повторите применение настроек позже.",
                 )
                 return
             if not stopped:
                 QMessageBox.warning(
                     self,
                     "Настройки сети не применены",
-                    "Ядро не остановилось вовремя. Повторите попытку после проверки его состояния.",
+                    "Хранилище ещё завершает операции. Повторите попытку позже.",
                 )
                 return
         self.settings.server_name = values["server_name"]
@@ -2751,11 +2752,11 @@ class MainWindow(QMainWindow):
             if core_was_running:
                 try:
                     self.core_health = self.core_supervisor.start()
-                except CoreUnavailable as exc:
-                    QMessageBox.warning(
-                        self,
-                        "Ядро не перезапущено",
-                        f"Настройки сохранены, но ядро не запустилось: {exc}",
+                except (CoreApiError, CoreUnavailable, OSError) as exc:
+                    self.core_health = None
+                    self.audit.record("storage.restart.failed", str(exc), "warning")
+                    self.statusBar().showMessage(
+                        "Настройки сохранены. Хранилище пока недоступно.", 10000,
                     )
         self.audit.record("settings.saved", "Общие настройки Server Manager сохранены")
         self._reset_refresh_timer()

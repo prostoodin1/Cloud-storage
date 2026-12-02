@@ -2,6 +2,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import Qt, QThreadPool
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
@@ -9,10 +10,15 @@ from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from cloud_storage.container_manager.window import ContainerManagerWindow
 from cloud_storage.models import AppSettings, DiskConfiguration, DiskRole, DiskSnapshot
 from cloud_storage.pairing import build_connection_code
-from cloud_storage.services.core_client import CoreClient
+from cloud_storage.services.core_client import CoreClient, CoreSupervisor
 from cloud_storage.services.settings_store import SettingsStore
 from cloud_storage.ui.connection_page import ConnectionCodePanel
 from cloud_storage.ui.main_window import MainWindow
+
+
+@pytest.fixture(autouse=True)
+def isolate_server_startup(monkeypatch):
+    monkeypatch.setattr(CoreSupervisor, "ensure_available", lambda self: None)
 
 
 class FakeDiskService:
@@ -86,7 +92,8 @@ def test_main_window_smoke(tmp_path) -> None:
     window.refresh_disks()
     app.processEvents()
 
-    assert window.stack.count() == 8
+    assert window.stack.count() == 9
+    assert window.network_share_page in window._primary_navigation
     assert window.connection_page.panel is not None
     assert window.settings_page.connection_panel is not None
     assert window.transfers_page.direction == "all"
@@ -123,14 +130,23 @@ def test_startup_opens_dashboard_even_when_server_does_not_answer(tmp_path, monk
         app.processEvents()
         assert window.screens.currentWidget() is window.workspace
         assert window.stack.currentWidget() is window.dashboard_page
-        assert "не отвечает" in window.statusBar().currentMessage()
+        assert "пока недоступно" in window.statusBar().currentMessage()
         assert window.disks[0].label == "Test disk"
 
         disks = window.navigation_menu.actions()[2]
         disks.trigger()
         assert window.screens.currentWidget() is window.workspace
         assert window.stack.currentWidget() is window.disks_page
-        assert "Диски" in window.quick_navigation.text()
+        assert "Диски" in window.quick_navigation.accessibleDescription()
+        assert window._primary_navigation[window.disks_page].isChecked()
+        window._primary_navigation[window.network_share_page].click()
+        assert window.stack.currentWidget() is window.network_share_page
+        share_page = window.network_share_page
+        share_page.host.setText("192.0.2.10")
+        share_page.share.clear()
+        share_page.share.addItem("Camera Clips")
+        assert share_page.windows_address.text() == r"\\192.0.2.10\Camera Clips"
+        assert share_page.smb_address.text() == "smb://192.0.2.10/Camera%20Clips"
         app.processEvents()
     finally:
         window.close()

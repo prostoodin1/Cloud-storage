@@ -691,14 +691,29 @@ class CoreSupervisor:
         self.client = client
         self.config = client.config
 
-    def start(self, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def ensure_available(self) -> dict[str, Any] | None:
+        """Attach to a healthy server, or start it without interrupting an active service."""
+        health = self.client.try_health()
+        if health is not None:
+            return health
+        if self._windows_service_installed() and self._windows_service_status_code() != 1:
+            # SCM owns recovery. Opening Manager must not stop an active service.
+            return None
+        return self.start(allow_restart=False)
+
+    def start(self, timeout_seconds: float = 30.0, *, allow_restart: bool = True) -> dict[str, Any]:
         current = self.client.try_health()
         if current:
             return current
+        service_installed = self._windows_service_installed()
+        if service_installed:
+            status = self._windows_service_status_code()
+            if not allow_restart and status != 1:
+                # The service may have started between two status checks.
+                raise CoreUnavailable("Состояние фоновой службы Windows меняется.")
         self.config.ensure_directories()
         self.config.persist()
-        if self._windows_service_installed():
-            status = self._windows_service_status_code()
+        if service_installed:
             if status == 3:  # STOP_PENDING: a previous graceful shutdown is still finishing.
                 if not self._wait_for_windows_service_state(1, min(timeout_seconds, 30.0)):
                     raise CoreUnavailable(

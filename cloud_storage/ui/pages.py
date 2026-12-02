@@ -868,6 +868,7 @@ class SettingsPage(QWidget):
         ("Подключение", False),
         ("Система", False),
         ("Хранилище", False),
+        ("Резервные копии", False),
         ("Диски", False),
         ("Пользователи", False),
         ("Права доступа", True),
@@ -2195,7 +2196,13 @@ class SettingsPage(QWidget):
             card_layout.addLayout(controls)
             self.maintenance_rows.addWidget(card)
 
-    def load_settings(self, settings: AppSettings, config_path: str) -> None:
+    def load_settings(
+        self, settings: AppSettings, config_path: str, *, preserve_edits: bool = False,
+    ) -> None:
+        if preserve_edits and (
+            self._saved_settings_payload and self._settings_payload() != self._saved_settings_payload
+        ):
+            return
         self._loading_settings = True
         self._current_settings = settings
         self.server_name.setText(settings.server_name)
@@ -2268,8 +2275,8 @@ class SettingsPage(QWidget):
             routes = {"Система": "system", "Docker": "docker", "SSH": "ssh"}
             descriptions = {
                 "Система": (
-                    "Профили сервера, питание, сеть, отчёты и автоматизации собраны в системном "
-                    "центре. Его вкладки остаются доступными даже при выключенном Core."
+                    "Профиль сервера, оформление и сеть. Настройки можно просмотреть, "
+                    "даже когда хранилище недоступно."
                 ),
                 "Docker": (
                     "Автонастройка Docker Desktop включает проверку платформы, загрузку с "
@@ -3221,6 +3228,8 @@ class SettingsPage(QWidget):
             self.stack.setCurrentIndex(row)
 
     def show_section(self, name: str) -> None:
+        if (name, True) in self._SECTIONS and not self.mode.currentData():
+            self.mode.setCurrentIndex(self.mode.findData(True))
         for row in range(self.section_list.count()):
             if self.section_list.item(row).text() == name:
                 self.section_list.setCurrentRow(row)
@@ -3238,7 +3247,7 @@ class SettingsPage(QWidget):
             "remote_port": self.remote_port.value(),
             "remote_public_url": self.remote_public_url.text().strip().rstrip("/"),
             "remote_pairing_enabled": self.remote_pairing_enabled.isChecked(),
-            "zrok_enabled": False,
+            "zrok_enabled": self._current_settings.zrok_enabled,
             "zrok_port": self._current_settings.zrok_port,
             "zrok_executable": self._current_settings.zrok_executable,
             "zrok_share_name": self._current_settings.zrok_share_name,

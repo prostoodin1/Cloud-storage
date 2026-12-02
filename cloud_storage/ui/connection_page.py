@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -175,6 +176,7 @@ class ConnectionCodePanel(QFrame):
         self.dynamic_countdown.setProperty("muted", True)
         self.copy_dynamic_button = QPushButton("Копировать код")
         self.copy_dynamic_button.setProperty("primary", True)
+        self.copy_dynamic_button.setEnabled(False)
         self.copy_dynamic_button.clicked.connect(
             lambda: QGuiApplication.clipboard().setText(self.dynamic_code.text())
         )
@@ -269,7 +271,7 @@ class ConnectionCodePanel(QFrame):
             if web_url and public_site
             else "Только локальная сеть: интернет-вход выключен. Для внешней сети настройте zrok2 или публичный HTTPS."
             if web_url
-            else "Адрес сайта недоступен: запустите Core и настройте сетевой вход."
+            else "Веб-адрес появится после подключения хранилища и настройки сети."
         )
         self.user.blockSignals(True)
         self.user.clear()
@@ -626,5 +628,12 @@ class ConnectionPage(QWidget):
             )
         )
         self.panel = ConnectionCodePanel()
-        layout.addWidget(self.panel)
-        layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        content = QVBoxLayout(body)
+        content.setContentsMargins(0, 0, 6, 0)
+        content.addWidget(self.panel)
+        content.addStretch()
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)

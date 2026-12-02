@@ -5,14 +5,20 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtCore import Qt, QThreadPool
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QTabWidget
 
 from cloud_storage.container_manager.window import ContainerManagerWindow
 from cloud_storage.models import AppSettings, DiskConfiguration, DiskRole, DiskSnapshot
 from cloud_storage.pairing import build_connection_code
-from cloud_storage.services.core_client import CoreClient, CoreSupervisor
+from cloud_storage.services.core_client import (
+    CoreApiError,
+    CoreClient,
+    CoreSupervisor,
+    CoreUnavailable,
+)
 from cloud_storage.services.settings_store import SettingsStore
 from cloud_storage.ui.connection_page import ConnectionCodePanel
+from cloud_storage.ui.dialogs import DiskDetailDialog
 from cloud_storage.ui.main_window import MainWindow
 
 
@@ -309,4 +315,126 @@ def test_save_button_only_appears_after_real_settings_change(tmp_path) -> None:
     page.load_settings(window.settings, str(window.store.path))
     app.processEvents()
     assert page.save_button.isHidden()
+    window.close()
+
+
+def test_all_manager_routes_and_nested_tabs_render(tmp_path) -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(store=SettingsStore(tmp_path), disk_service=FakeDiskService(), smoke_test=True)
+    window.resize(1040, 700)
+    window.show()
+
+    def visit_tabs(widget):
+        labels = []
+        for tabs in widget.findChildren(QTabWidget):
+            if not tabs.isVisible():
+                continue
+            for index in range(tabs.count()):
+                tabs.setCurrentIndex(index)
+                app.processEvents()
+                assert tabs.currentWidget().isVisible()
+                assert tabs.currentWidget().width() > 0
+                labels.append(tabs.tabText(index))
+        return labels
+
+    visited = []
+    try:
+        for action, page in zip(window._nav_actions, window._nav_pages, strict=True):
+            action.trigger()
+            app.processEvents()
+            assert window.stack.currentWidget() is page
+            assert page.isVisible()
+            visited.extend(visit_tabs(page))
+        assert len(window._nav_pages) == 9
+
+        settings = window.settings_page
+        window._show_page(settings)
+        settings.show_section("Хранилище")
+        for button in settings.stack.currentWidget().findChildren(QPushButton):
+            if "резервным копиям" in button.text().casefold() or "резервные копии" in button.text().casefold():
+                button.click()
+                break
+        assert settings.section_list.currentItem().text() == "Резервные копии"
+        window.control_page.open_network_settings_requested.emit()
+        assert settings.section_list.currentItem().text() == "Сеть"
+        assert settings.mode.currentData() is True
+        for row in range(settings.section_list.count()):
+            settings.section_list.setCurrentRow(row)
+            app.processEvents()
+            assert settings.stack.currentWidget().isVisible()
+            visited.extend(visit_tabs(settings.stack.currentWidget()))
+        assert settings.section_list.count() == 19
+        dialog = DiskDetailDialog(FakeDiskService().discover()[0], DiskConfiguration())
+        dialog.show()
+        app.processEvents()
+        visited.extend(visit_tabs(dialog))
+        assert len(visited) == 10, visited
+        dialog.close()
+    finally:
+        window.close()
+
+
+def test_refresh_preserves_unsaved_fields_and_isolates_failed_endpoint(tmp_path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow(store=SettingsStore(tmp_path), disk_service=FakeDiskService(), smoke_test=True)
+    settings = window.settings_page
+    settings.load_settings(window.settings, str(window.store.path))
+    settings.server_name.setText("Черновик")
+    window._refresh_pages()
+    assert settings.server_name.text() == "Черновик"
+    assert not settings.save_button.isHidden()
+
+    def unsupported(_client):
+        raise CoreApiError(404, "Unsupported endpoint")
+
+    monkeypatch.setattr(CoreClient, "try_health", lambda _client: {"status": "ok"})
+    monkeypatch.setattr(CoreClient, "_manager_request", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(CoreClient, "list_maintenance_jobs", unsupported)
+    monkeypatch.setattr(CoreClient, "server_mode", lambda _client: {"mode": "read_only"})
+    window._refresh_core_state()
+    assert window.core_server_mode["mode"] == "read_only"
+    assert window.core_health["status"] == "ok"
+    overview = {"counts": {"inbound_active": 2, "outbound_active": 1}}
+    window._apply_polled_health({"status": "ok"}, overview)
+    assert window.core_transfers == overview
+    assert any("Передачи · 3" == action.text() for action in window._nav_actions)
+    assert settings.server_name.text() == "Черновик"
+    app.processEvents()
+    window.close()
+
+
+def test_network_settings_do_not_stop_transfers_and_roll_back_on_failed_start(tmp_path, monkeypatch) -> None:
+    QApplication.instance() or QApplication([])
+    window = MainWindow(store=SettingsStore(tmp_path), disk_service=FakeDiskService(), smoke_test=True)
+    settings = window.settings_page
+    old_config = window.core_client.config
+    monkeypatch.setattr(type(old_config), "persist", lambda _config: None)
+    window.core_health = {"status": "ok"}
+    settings.load_settings(window.settings, str(window.store.path))
+    settings.lan_port.setValue(old_config.lan_port + 10)
+    values = settings._settings_payload()
+    stopped = []
+    monkeypatch.setattr(CoreSupervisor, "stop", lambda self: stopped.append(self.config.lan_port) or True)
+    monkeypatch.setattr(window, "_can_auto_update_server", lambda: False)
+    window.save_general_settings(values)
+    assert not stopped
+    assert window.settings.lan_port == old_config.lan_port
+
+    started = []
+
+    def start(supervisor):
+        started.append(supervisor.config.lan_port)
+        if supervisor.config.lan_port != old_config.lan_port:
+            raise CoreUnavailable("test startup failure")
+        return {"status": "ok"}
+
+    monkeypatch.setattr(window, "_can_auto_update_server", lambda: True)
+    monkeypatch.setattr(CoreSupervisor, "start", start)
+    monkeypatch.setattr(window, "_refresh_pages", lambda: None)
+    window.save_general_settings(values)
+    assert started == [old_config.lan_port + 10, old_config.lan_port]
+    assert window.core_health == {"status": "ok"}
+    assert window.core_client.config == old_config
+    assert window.settings.lan_port == old_config.lan_port
+    assert not settings.save_button.isHidden()
     window.close()

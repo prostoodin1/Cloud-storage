@@ -50,6 +50,7 @@ def clear_layout(layout: QVBoxLayout | QHBoxLayout) -> None:
         widget = item.widget()
         child = item.layout()
         if widget is not None:
+            widget.hide()
             widget.deleteLater()
         elif child is not None:
             clear_layout(child)  # type: ignore[arg-type]

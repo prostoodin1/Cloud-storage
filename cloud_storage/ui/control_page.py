@@ -70,11 +70,11 @@ class ControlCenterPage(QWidget):
         layout.setSpacing(14)
         header = make_header(
             "Система",
-            "Состояние Core, сеть, настройки интерфейса и журналы.",
+            "Состояние сервера, сеть и настройки интерфейса.",
         )
         layout.addWidget(header)
         top = QHBoxLayout()
-        self.status = QLabel("Core выключен")
+        self.status = QLabel("Проверяем доступность сервера…")
         self.status.setProperty("muted", True)
         refresh = QPushButton("Обновить")
         refresh.clicked.connect(self.refresh_requested)
@@ -90,7 +90,7 @@ class ControlCenterPage(QWidget):
         self._tab_indexes: dict[str, int] = {}
         self._add_tab("system", self._build_profile_tab(), "Система")
         self._add_tab("interface", self._build_interface_tab(), "Интерфейс")
-        self.tabs.addTab(self._build_network_tab(), "Сеть")
+        self._add_tab("network", self._build_network_tab(), "Сеть")
         layout.addWidget(self.tabs, 1)
         self._connect_settings_tracking()
         self._set_save_buttons_visible(False)
@@ -521,10 +521,13 @@ class ControlCenterPage(QWidget):
 
     def update_data(self, data: dict, *, online: bool) -> None:
         self._data = data or {}
-        self.status.setText("Core работает · Idea 4 активна" if online else "Core выключен")
+        self.status.setText("Сервер доступен" if online else "Хранилище пока недоступно")
         for button in self._save_buttons:
             button.setEnabled(online)
-        if not online:
+        if not online or (
+            self._saved_settings_payload
+            and self._settings_payload() != self._saved_settings_payload
+        ):
             return
         self._loading_settings = True
         settings = data.get("settings", {})

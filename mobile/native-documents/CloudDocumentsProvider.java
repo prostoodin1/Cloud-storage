@@ -22,7 +22,7 @@ import java.util.HashMap;
 import org.json.*;
 
 public class CloudDocumentsProvider extends DocumentsProvider {
-    private static final String[] ROOTS = {"root_id", "document_id", "title", "summary", "flags", "mime_types"};
+    private static final String[] ROOTS = {"root_id", "document_id", "title", "summary", "flags", "mime_types", "icon"};
     private static final String[] DOCUMENTS = {"document_id", "_display_name", "mime_type", "flags", "_size"};
     private final ExecutorService network = Executors.newFixedThreadPool(3);
     public boolean onCreate() { return true; }
@@ -100,6 +100,7 @@ public class CloudDocumentsProvider extends DocumentsProvider {
             values.put("summary", session.optString("token").isEmpty() ? "Войдите в аккаунт в приложении Cloud Storage" : "Файлы вашего облака");
             values.put("flags", DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD | DocumentsContract.Root.FLAG_SUPPORTS_CREATE);
             values.put("mime_types", "*/*");
+            values.put("icon", getContext().getApplicationInfo().icon);
             addRow(cursor, values);
         } catch (Exception ignored) { }
         return cursor;

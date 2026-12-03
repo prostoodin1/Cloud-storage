@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { documentsStatus, type DocumentsStatus } from '../documents';
+import { documentsStatus, openDocuments, type DocumentsStatus } from '../documents';
 
 import { Button, Card, Field, Notice, Screen, Title } from '../components/Ui';
 import { colors, spacing } from '../theme';
@@ -96,6 +96,10 @@ export function SettingsScreen({
             Выберите Cloud Storage в системном приложении «Файлы». Сохранённый файл отправится
             после закрытия записи. До подтверждения сервером копия остаётся на телефоне.
           </Text>
+          <Button title="Открыть облако в проводнике" onPress={() => {
+            void openDocuments().catch(error => Alert.alert('Открыть облако', error instanceof Error ? error.message : 'Проводник недоступен.'));
+          }} />
+          <Text style={styles.muted}>Если появится выбор приложения, выберите «Файлы».</Text>
           <Text style={styles.value}>
             {documents.pending > 0 ? `Ожидают отправки: ${documents.pending}` : 'Нет ожидающих отправок'}
           </Text>

@@ -36,5 +36,22 @@ public class CloudDocumentsPackage implements ReactPackage {
             try { promise.resolve(CloudWriteQueue.status(getReactApplicationContext(), recover).toString()); }
             catch (Exception error) { promise.reject("DOCUMENT_WRITES", "Не удалось проверить сохранённые файлы", error); }
         }
+        @ReactMethod
+        public void openDrive(Promise promise) {
+            try {
+                Context context = getReactApplicationContext();
+                Uri root = DocumentsContract.buildRootUri(context.getPackageName() + ".documents", "cloud");
+                android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW)
+                    .setDataAndType(root, "vnd.android.document/root").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                try { context.startActivity(intent); }
+                catch (android.content.ActivityNotFoundException missing) {
+                    intent.setAction("android.provider.action.BROWSE");
+                    context.startActivity(intent);
+                }
+                promise.resolve(null);
+            } catch (Exception error) {
+                promise.reject("DOCUMENT_BROWSER", "Системный проводник не поддерживает открытие облака на этом телефоне", error);
+            }
+        }
     }
 }

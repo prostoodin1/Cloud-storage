@@ -69,7 +69,7 @@ def _run_client(app: QApplication, instance: SingleInstance, store: ClientSettin
         instance.close()
         return 0
     record("startup_update_finished workspace_allowed")
-    window = ClientWindow(store=store, smoke_test=smoke_test)
+    window = ClientWindow(store=store, smoke_test=smoke_test, lifecycle_event=record)
     window.update_page.startup_timer.stop()
     instance.set_activation_handler(lambda: _activate(window))
     app.aboutToQuit.connect(instance.close)

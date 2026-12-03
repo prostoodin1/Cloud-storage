@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices
+from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -123,8 +123,10 @@ class ClientWindow(QMainWindow):
         store: ClientSettingsStore | None = None,
         *,
         smoke_test: bool = False,
+        lifecycle_event: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__()
+        self._lifecycle_event = lifecycle_event or (lambda message: None)
         self.store = store or ClientSettingsStore()
         self.profile: ClientProfile = self.store.load()
         self.vault = DeviceTokenVault(self.store.data_directory, self.profile.profile_id)
@@ -2696,6 +2698,7 @@ class ClientWindow(QMainWindow):
         self._start_queued_transfers()
 
     def _quit_from_tray(self) -> None:
+        self._lifecycle_event("quit_requested_from_tray")
         self._quit_requested = True
         self._prepare_shutdown()
         if self.tray_icon is not None:
@@ -2965,13 +2968,26 @@ class ClientWindow(QMainWindow):
     def _files_error(self, title: str, message: str) -> None:
         QMessageBox.warning(self, title, message)
 
+    def showEvent(self, event: QShowEvent) -> None:
+        self._lifecycle_event(f"window_shown spontaneous={event.spontaneous()}")
+        super().showEvent(event)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._lifecycle_event(f"window_hidden spontaneous={event.spontaneous()}")
+        super().hideEvent(event)
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._lifecycle_event(
+            f"window_close_requested spontaneous={event.spontaneous()} "
+            f"quit_requested={self._quit_requested} close_to_tray={self.profile.close_to_tray}"
+        )
         if (
             not self._quit_requested
             and self.profile.close_to_tray
             and self.tray_icon is not None
             and self.tray_icon.isVisible()
         ):
+            self._lifecycle_event("window_close_hidden_to_tray")
             event.ignore()
             self.hide()
             if not self._tray_notice_shown:
@@ -2983,6 +2999,7 @@ class ClientWindow(QMainWindow):
                 )
                 self._tray_notice_shown = True
             return
+        self._lifecycle_event("window_close_accepted")
         self._prepare_shutdown()
         event.accept()
         # Tray support disables Qt's automatic last-window shutdown. A real

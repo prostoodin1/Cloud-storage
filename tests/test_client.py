@@ -38,12 +38,13 @@ def test_real_close_quits_even_when_tray_disabled_last_window_shutdown(monkeypat
     monkeypatch.setattr("cloud_storage.client.window.QApplication",
                         SimpleNamespace(instance=lambda: app))
     window = SimpleNamespace(
+        _lifecycle_event=lambda message: None,
         _quit_requested=False,
         profile=SimpleNamespace(close_to_tray=False),
         tray_icon=SimpleNamespace(hide=lambda: calls.append("hide")),
         _prepare_shutdown=lambda: calls.append("shutdown"),
     )
-    event = SimpleNamespace(accept=lambda: calls.append("accept"))
+    event = SimpleNamespace(accept=lambda: calls.append("accept"), spontaneous=lambda: False)
     ClientWindow.closeEvent(window, event)
     assert calls == ["shutdown", "accept", "hide", "quit"]
 

@@ -9,11 +9,11 @@
 > Samsung Android 16. Новый TLS-транспорт 0.9.18 проверен на Samsung Android 16: pin,
 > отклонение подмены, PATCH, redirect и отмена чтения. Установленный APK
 > побайтно совпадает с выданной сборкой.
-> Камера QR и Blackmagic Camera не проверены. iOS File Provider не реализован.
+> Камера QR и Blackmagic Camera не проверены. Поддерживаются Android и Windows; iPhone в задачу не входит.
 > См. [SECURITY.md](../SECURITY.md) и [нативные проверки](native-tests/README.md).
 
-React Native/Expo-приложение с исходниками для Android и iPhone. Основная сборка
-содержит клиент: файлы, передачи и настройки. Вариант Manager собирается отдельно.
+React Native/Expo-клиент для Android. Настольный клиент Windows собирается отдельно. Основная мобильная сборка
+содержит клиент: файлы, передачи и настройки. Автоматическая мобильная сборка выпускает только клиент. Исходники отдельного варианта Manager сохранены для ручной сборки.
 
 ## Что работает
 
@@ -60,11 +60,10 @@ pnpm install
 pnpm start
 ```
 
-Для нативной локальной сборки Android потребуется Android Studio/JDK, для iOS — macOS, Xcode и Apple-подпись:
+Для нативной локальной сборки Android потребуется Android Studio/JDK:
 
 ```bash
 pnpm android
-pnpm ios
 ```
 
 Для универсального Android APK на Windows с NDK 27 используется отключение
@@ -76,7 +75,7 @@ PCH только для `expo-modules-core`: в локальной сборке 
 ./android/gradlew.bat -p android -I (Resolve-Path scripts/windows-no-pch.init.gradle) assembleRelease '-PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64' --max-workers=2 --no-configuration-cache
 ```
 
-GitHub Actions проверяет TypeScript и обе JS-сборки, создаёт подписанные Android APK/AAB, iPhone Simulator `.app` и скриншоты обеих платформ. APK можно установить напрямую, AAB предназначен для Google Play. Для установки на физический iPhone по-прежнему нужна подпись Apple Developer; без чужого сертификата публикуется безопасная неподписанная Simulator-сборка и полный iOS-проект.
+GitHub Actions проверяет TypeScript, передачи, вход и коды подключения, собирает Android JS, клиентский APK и скриншот Android. Версия артефактов берётся из package.json и обязана совпадать с app.json. APK можно установить напрямую. Для магазинной подписи нужен собственный ключ; текущая локальная preview-сборка подписана тестовым ключом. iPhone и iPad не входят в поддерживаемые платформы.
 
 ## Адрес сервера
 

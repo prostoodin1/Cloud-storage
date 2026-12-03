@@ -30,6 +30,7 @@ from cloud_storage.models import AppSettings, DiskRole, DiskSnapshot, DiskStatus
 from cloud_storage.services.audit_log import AuditEvent
 from cloud_storage.services.disk_service import evaluate_status
 from cloud_storage.ui.connection_page import ConnectionCodePanel
+from cloud_storage.ui.onboarding import ServerStartPanel
 from cloud_storage.ui.theme import COLORS
 from cloud_storage.ui.widgets import DiskCard, StatCard, clear_layout, format_bytes, make_header
 
@@ -193,6 +194,9 @@ class DashboardPage(QWidget):
                 "Состояние сервера, хранилища и передач.",
             )
         )
+
+        self.start_panel = ServerStartPanel()
+        self.layout.addWidget(self.start_panel)
 
         self.setup_banner = QFrame()
         self.setup_banner.setProperty("accent", "red")

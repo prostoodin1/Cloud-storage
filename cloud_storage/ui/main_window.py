@@ -71,6 +71,7 @@ from cloud_storage.ui.dialogs import (
 from cloud_storage.ui.launcher import ManagerLauncher
 from cloud_storage.ui.navigation import NavigationCapsule
 from cloud_storage.ui.network_share_page import NetworkSharePage
+from cloud_storage.ui.onboarding import AccountDialog, NetworkSetupDialog, DevicesDialog
 from cloud_storage.ui.pages import DashboardPage, DisksPage, SettingsPage
 from cloud_storage.ui.transfer_page import TransfersPage
 from cloud_storage.ui.update_page import UpdatePage
@@ -202,6 +203,7 @@ class MainWindow(QMainWindow):
         self.core_summary: dict | None = None
         self.core_traffic: dict = {}
         self.traffic_period = "30d"
+        self.core_network: dict = {}
         self.core_users: list[dict] = []
         self.core_spaces: list[dict] = []
         self.core_devices: list[dict] = []
@@ -397,6 +399,11 @@ class MainWindow(QMainWindow):
 
     def _connect_pages(self) -> None:
         self.dashboard_page.setup_requested.connect(self.open_setup)
+        self.dashboard_page.start_panel.setup_requested.connect(self.open_start_wizard)
+        self.dashboard_page.start_panel.account_requested.connect(self.create_simple_account)
+        self.dashboard_page.start_panel.invite_requested.connect(self.invite_network_member)
+        self.dashboard_page.start_panel.accounts_requested.connect(self.open_accounts_page)
+        self.dashboard_page.start_panel.devices_requested.connect(self.open_new_devices)
         self.dashboard_page.remind_later_requested.connect(self.hide_setup_reminder)
         self.dashboard_page.traffic_period_changed.connect(self._set_traffic_period)
         self.dashboard_page.connection_check_requested.connect(self._show_connection_check)
@@ -578,6 +585,46 @@ class MainWindow(QMainWindow):
         self.control_page.open_tab(route)
         self._show_page(self.control_page)
 
+    def create_simple_account(self) -> None:
+        if not self.core_health:
+            QMessageBox.information(self, "Сервер ещё запускается", "Дождитесь статуса «Работает» и повторите.")
+            return
+        dialog = AccountDialog(self.core_client, self.core_users, self)
+        dialog.exec()
+        if dialog.created:
+            self.refresh_core()
+
+    def open_accounts_page(self) -> None:
+        self.connection_page.panel._toggle_users(True)
+        self._show_page(self.connection_page)
+
+    def open_new_devices(self):
+        if not self.core_health:
+            return
+        DevicesDialog(self.core_client, self.core_devices, self).exec()
+        self.refresh_core()
+
+    def open_start_wizard(self) -> None:
+        self._open_start_wizard(False)
+
+    def invite_network_member(self) -> None:
+        self._open_start_wizard(True)
+
+    def _open_start_wizard(self, invitation_only: bool) -> None:
+        if not self.core_health:
+            QMessageBox.information(self, "Сервер ещё запускается", "Дождитесь статуса «Работает» и повторите.")
+            return
+        internet = any(isinstance(self.core_tunnels.get(provider), dict)
+                       and self.core_tunnels[provider].get("state") == "online"
+                       for provider in ("cloudflare", "zrok"))
+        internet = internet or bool(self.core_client.config.remote_enabled and self.core_client.config.remote_public_url)
+        dialog = NetworkSetupDialog(self.core_client, self.core_users, self.settings.server_name,
+            self.core_network, internet, self._open_network_settings, self, storage_ready=self.core_storage_readiness.get("ready"))
+        if invitation_only and self.core_network.get("configured"):
+            dialog.show_step(2)
+        dialog.exec()
+        self.refresh_core()
+
     def _open_network_settings(self) -> None:
         self.settings_page.show_section("Сеть")
         self._show_page(self.settings_page)
@@ -703,6 +750,7 @@ class MainWindow(QMainWindow):
             self.store.save(self.settings)
 
     def _refresh_pages(self) -> None:
+        self.dashboard_page.start_panel.set_state(self.core_users, bool(self.core_health), self.core_network, self.core_devices)
         events = self.audit.recent()
         if self._pairing_user_id and not any(
             user.get("id") == self._pairing_user_id and user.get("enabled", True)
@@ -845,6 +893,7 @@ class MainWindow(QMainWindow):
             ("core_summary", client.summary),
             ("core_traffic", lambda: client.traffic(self.traffic_period)),
             ("core_users", client.list_users),
+            ("core_network", lambda: getattr(client, "private_network", lambda: {})()),
             ("core_spaces", client.list_spaces_admin),
             ("core_devices", client.list_devices),
             ("core_audit", lambda: client.list_audit(100)),

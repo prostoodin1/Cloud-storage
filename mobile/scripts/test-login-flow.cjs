@@ -9,7 +9,7 @@ const deployment = { CLOUD_ORIGIN: 'https://cloud-storage.prosto-v-odin1.workers
 // Render the real screen's event handlers with deterministic hook state. Native
 // widgets are represented as nodes; networking is observed rather than mocked
 // by copying the login decision into the test.
-function screenHarness({ legacy = false } = {}) {
+function screenHarness({ legacy = false, server, signupInvitation } = {}) {
   const states = [];
   let cursor = 0;
   const requests = [];
@@ -46,6 +46,10 @@ function screenHarness({ legacy = false } = {}) {
       timeline.push('login');
       return { device_token: 'csd_test', remote_session_token: legacy ? undefined : 'css_remembered', device: { id: 'test-device', user_id: 'existing-account', username, name: 'QA phone', status: 'pending' } };
     }
+    async registerAccount(username, password, code) {
+      requests.push(['register', this.serverUrl, username, password, code]);
+      return { device_token: 'csd_test', remote_session_token: 'css_new', device: { id: 'new-device', user_id: 'new-account', username, name: 'QA phone', status: 'trusted' } };
+    }
     async createRemoteSession(username, password) {
       requests.push(['session', this.serverUrl, username, password]);
       return { session_token: 'css_legacy', expires_at: 123 };
@@ -62,6 +66,7 @@ function screenHarness({ legacy = false } = {}) {
     'expo-file-system': {},
     '../api': { CloudApi },
     '../deployment': deployment,
+    '../network': { parseNetworkInvitation: () => { throw new Error('Wrong invitation'); } },
     '../invitations': invitations,
     '../documents': { trustCloudCertificate: async (address, fingerprint) => {
       if (fingerprint) { pins.push([address, fingerprint]); timeline.push('pin'); }
@@ -79,7 +84,7 @@ function screenHarness({ legacy = false } = {}) {
       nodes.push(node);
       walk(node.props?.children);
     }
-    walk(LoginScreen({ onConnected: async (...values) => connected.push(values) }));
+    walk(LoginScreen({ server, signupInvitation, onConnected: async (...values) => connected.push(values) }));
   }
   function find(prop, value) {
     const found = nodes.find(node => node.props?.[prop] === value);
@@ -90,11 +95,11 @@ function screenHarness({ legacy = false } = {}) {
   return { render, find, requests, connected, pins, timeline, nodes: () => nodes };
 }
 
-test('login screen exposes only account fields, not cloud address, codes or registration', () => {
+test('login screen exposes account fields and an explicit invited registration action', () => {
   const ui = screenHarness();
   const labels = ui.nodes().filter(n => n.type === 'Field').map(n => n.props.label);
   assert.deepEqual(labels, ['Логин', 'Пароль']);
-  assert.equal(ui.nodes().some(n => /Адрес|QR|Код|Создать/.test(n.props.title ?? '')), false);
+  assert.equal(ui.nodes().some(n => /Адрес|QR|Код/.test(n.props.title ?? '')), false);
 });
 test('credentials are required before networking, then sent only to our fixed cloud', async () => {
   const ui = screenHarness();
@@ -120,4 +125,28 @@ test('older server session is obtained with the same entered credentials, withou
   await ui.find('title', 'Войти').onPress();
   assert.equal(ui.connected[0][1].remote_session_token, 'css_legacy');
   assert.equal(ui.requests.filter(r => r[0] === 'session').length, 1);
+});
+
+
+test('selected server receives credentials instead of the directory hub', async () => {
+  const server = { id: 'a'.repeat(32), networkId: 'b'.repeat(32), name: 'Second server', url: 'https://other.example.com', online: true };
+  const ui = screenHarness({ server });
+  ui.find('label', 'Логин').onChangeText('existing');
+  ui.find('label', 'Пароль').onChangeText('test-password'); ui.render();
+  await ui.find('title', 'Войти').onPress();
+  assert.equal(ui.requests.find(r => r[0] === 'login')[1], server.url);
+  assert.equal(ui.connected[0][0].serverId, server.id);
+});
+
+test('invited signup checks password confirmation before registering once', async () => {
+  const signupInvitation = 'CSA1.' + 'x'.repeat(43);
+  const ui = screenHarness({ signupInvitation });
+  ui.find('label', 'Логин').onChangeText('newuser');
+  ui.find('label', 'Пароль').onChangeText('test-password'); ui.render();
+  await ui.find('title', 'Создать аккаунт и войти').onPress(); ui.render();
+  assert.deepEqual(ui.requests, []);
+  ui.find('label', 'Повтор пароля').onChangeText('test-password'); ui.render();
+  await ui.find('title', 'Создать аккаунт и войти').onPress();
+  assert.equal(ui.requests.filter(r => r[0] === 'register').length, 1);
+  assert.equal(ui.connected[0][1].device.status, 'trusted');
 });

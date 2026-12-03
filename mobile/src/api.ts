@@ -144,6 +144,12 @@ export class CloudApi {
     );
   }
 
+  registerAccount(username: string, password: string, invitation: string, deviceName: string, platform: string): Promise<PairingResult> {
+    return this.request('/v1/auth/register', {
+      method: 'POST', body: JSON.stringify({ username, password, invitation, device_name: deviceName, platform }),
+    }, false);
+  }
+
   redeemInvitation(
     code: string,
     password: string | null,

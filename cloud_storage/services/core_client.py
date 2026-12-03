@@ -509,6 +509,20 @@ class CoreClient:
     def cancel_mirror_job(self, job_id: str) -> dict[str, Any]:
         return self._manager_request(f"/v1/admin/mirrors/jobs/{job_id}", method="DELETE")
 
+    def private_network(self) -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network")
+
+    def setup_private_network(self, name: str, server_name: str, server_invite: str = "") -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network/setup", method="POST",
+            payload={"name": name, "server_name": server_name, "server_invite": server_invite}, timeout=30.0)
+
+    def create_member_invitation(self, quota_gib: int = 10) -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network/member-invitation", method="POST",
+            payload={"quota_gib": quota_gib}, timeout=10.0)
+
+    def create_server_network_invitation(self) -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network/server-invitation", method="POST", payload={})
+
     def list_users(self) -> list[dict[str, Any]]:
         return self._manager_request("/v1/admin/users")
 

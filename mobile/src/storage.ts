@@ -38,7 +38,7 @@ export function loadState(): PersistedState {
       return emptyState;
     }
     const parsed = JSON.parse(STATE_FILE.textSync()) as Partial<PersistedState>;
-    if (parsed.connection && parsed.connection.serverUrl !== CLOUD_ORIGIN) {
+    if (parsed.connection && !parsed.connection.serverId && parsed.connection.serverUrl !== CLOUD_ORIGIN) {
       const backup = new File(Paths.document, 'cloud-storage-previous-profile.json');
       if (!backup.exists) { backup.create(); backup.write(STATE_FILE.textSync()); }
       return emptyState;

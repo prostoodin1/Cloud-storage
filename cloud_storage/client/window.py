@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QStackedWidget,
     QSystemTrayIcon,
@@ -48,6 +49,7 @@ from cloud_storage.client.api_client import (
     ClientConnectionError,
     TransferInterrupted,
 )
+from cloud_storage.client.directory_ui import DirectoryDialog, parse_invitation
 from cloud_storage.client.discovery import DiscoveredServer, discover_servers
 from cloud_storage.client.drive import DriveManager, wait_for_drive
 from cloud_storage.client.integration import (
@@ -65,7 +67,6 @@ from cloud_storage.client.settings import (
     validate_server_url,
 )
 from cloud_storage.client.transfers import TransferRecord, TransferStore
-from cloud_storage.deployment import CLOUD_ORIGIN
 from cloud_storage.google_oauth import authorize_google_identity
 from cloud_storage.help.knowledge import KnowledgeBase
 from cloud_storage.help.page import HelpPage
@@ -281,13 +282,14 @@ class ClientWindow(QMainWindow):
     def _make_connection_page(self) -> QWidget:
         page = QWidget()
         page.setMinimumWidth(700)
-        layout = QVBoxLayout(page)
+        content = QWidget()
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(4, 4, 16, 24)
         layout.setSpacing(18)
         layout.addWidget(
             make_header(
                 "Подключиться",
-                "Войдите в свой аккаунт. Облако настроено автоматически, вход сохраняется на компьютере.",
+                "Выберите сервер по приглашению, затем войдите или создайте аккаунт. Подключение сохраняется.",
             )
         )
 
@@ -321,6 +323,15 @@ class ClientWindow(QMainWindow):
             button.setVisible(False)
             self.connection_mode_buttons.append(button)
         mode_controls.addStretch()
+        self.choose_server_button = QPushButton("Выбрать сервер / открыть приглашение")
+        self.choose_server_button.clicked.connect(self.choose_network_server)
+        card_layout.addWidget(self.choose_server_button)
+        self.owner_help_button = QPushButton("Я владелец — как запустить свой сервер?")
+        self.owner_help_button.clicked.connect(self.show_owner_guide)
+        card_layout.addWidget(self.owner_help_button)
+        self.selected_server_label = QLabel("Сначала выберите сервер или используйте сохранённый аккаунт.")
+        self.selected_server_label.setWordWrap(True)
+        card_layout.addWidget(self.selected_server_label)
         card_layout.addLayout(mode_controls)
 
         self.connection_modes = QStackedWidget()
@@ -354,7 +365,8 @@ class ClientWindow(QMainWindow):
         self.server_code = QLineEdit()
         self.server_code.setVisible(False)
         self.username = QLineEdit()
-        self.username.setPlaceholderText("Логин, созданный администратором")
+        self.username.setPlaceholderText("Ваш логин или логин нового аккаунта")
+        login_form.addRow("Сохранённые серверы", self.server_selector)
         login_form.addRow("Логин", self.username)
         self.connection_modes.addWidget(login_page)
 
@@ -418,6 +430,21 @@ class ClientWindow(QMainWindow):
         self.import_access_button.setVisible(False)
         enrollment_controls.addStretch()
         card_layout.addLayout(enrollment_controls)
+        self.signup_code = QLineEdit()
+        self.signup_code.setEchoMode(QLineEdit.EchoMode.Password)
+        self.signup_code.setMaxLength(2048)
+        self.signup_code.setPlaceholderText("Приглашение владельца: CSA1.… или CSJ1.…")
+        self.signup_repeat = QLineEdit()
+        self.signup_repeat.setEchoMode(QLineEdit.EchoMode.Password)
+        self.signup_repeat.setPlaceholderText("Повторите пароль нового аккаунта")
+        self.signup_button = QPushButton("Создать аккаунт по приглашению")
+        self.signup_button.clicked.connect(self.register_new_account)
+        self.signup_toggle = QPushButton("Нет аккаунта? Создать по приглашению")
+        self.signup_toggle.clicked.connect(self.toggle_registration)
+        card_layout.addWidget(self.signup_toggle)
+        for widget in (self.signup_code, self.signup_repeat, self.signup_button):
+            card_layout.addWidget(widget)
+            widget.hide()
         self._set_connection_mode(0)
         controls = QHBoxLayout()
         self.status_button = QPushButton("Проверить подтверждение")
@@ -435,6 +462,13 @@ class ClientWindow(QMainWindow):
         card_layout.addLayout(controls)
         layout.addWidget(form_card)
         layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll)
         return page
 
     def _make_account_page(self) -> QWidget:
@@ -836,6 +870,7 @@ class ClientWindow(QMainWindow):
 
     def _load_profile(self) -> None:
         self._refresh_server_selector()
+        self.selected_server_label.setText("Сервер: " + self.profile.server_name)
         self.server_url.setText(self.profile.server_url)
         self.fingerprint.setText(self.profile.certificate_fingerprint)
         self.device_name.setText(self.profile.device_name or platform.node() or "Мой компьютер")
@@ -920,8 +955,12 @@ class ClientWindow(QMainWindow):
         self.server_code.clear()
         self.connect_button.setEnabled(True)
         self.account_login_button.setEnabled(True)
+        self.signup_button.setEnabled(True)
         self._set_spaces([])
         self._load_profile()
+        self.selected_server_label.setText("Сервер: " + self.profile.server_name)
+        self.signup_code.clear()
+        self.signup_repeat.clear()
         if self.token:
             QTimer.singleShot(0, self.refresh_connection)
 
@@ -1061,7 +1100,89 @@ class ClientWindow(QMainWindow):
             lambda message: self._connection_failed_for(profile_id, message),
         )
 
+    def show_owner_guide(self):
+        QMessageBox.information(self, 'Запустить свой сервер',
+            '1. Установите и откройте Cloud Storage Server Manager на Windows.\n'
+            '2. На главной нажмите «Настроить сервер по шагам»: создайте аккаунт, проверьте диски и интернет-доступ.\n'
+            '3. Нажмите «Пригласить человека» и скопируйте приглашение.\n'
+            '4. В клиенте нажмите «Выбрать сервер / открыть приглашение», вставьте код и войдите в свой аккаунт.\n'
+            'Если новое устройство ожидает разрешения: Server Manager → Главная → Подтвердить новые устройства.')
+
+    def choose_network_server(self):
+        dialog = DirectoryDialog(self.store.data_directory, self)
+        if not dialog.exec() or not dialog.selected:
+            return
+        server = dialog.selected
+        profile = next((item for item in self.store.list_profiles()
+                        if (item.network_id == server['network_id'] and item.server_id == server['id'])
+                        or (not item.server_id and item.server_url == server['url'])), None)
+        if profile is None:
+            profile = self.store.add_profile()
+        profile.network_id = server['network_id']
+        profile.server_id = server['id']
+        profile.server_url = server['url']
+        profile.server_name = server['name']
+        profile.certificate_fingerprint = ''
+        profile.trusted_endpoints = {server['url']: ''}
+        self.store.save(profile)
+        self._activate_profile(profile)
+        self.selected_server_label.setText('Сервер: ' + server['name'])
+        self.signup_code.setText(server['signup'])
+        if server['signup'] and not self.token:
+            self.toggle_registration(True)
+
+    def toggle_registration(self, enabled=None):
+        if enabled is None or enabled is False:
+            enabled = self.signup_code.isHidden()
+        for widget in (self.signup_code, self.signup_repeat, self.signup_button):
+            widget.setVisible(bool(enabled))
+        self.signup_toggle.setText('Скрыть создание аккаунта' if enabled else 'Нет аккаунта? Создать по приглашению')
+
+    def register_new_account(self):
+        if not self.signup_button.isEnabled() or not self.account_login_button.isEnabled():
+            return
+        username = self.username.text().strip().casefold()
+        password = self.password.text()
+        code = self.signup_code.text().strip()
+        if len(username) < 3 or len(password) < 8 or password != self.signup_repeat.text():
+            QMessageBox.warning(self, 'Проверьте данные', 'Нужны логин от 3 символов и совпадающие пароли от 8 символов.')
+            return
+        try:
+            if code.startswith('CSJ1.'):
+                group, _, server, code = parse_invitation(code)
+                if group != self.profile.network_id or server != self.profile.server_id:
+                    raise ValueError('Приглашение выдано для другого сервера. Откройте его через «Выбрать сервер».')
+            import re
+            if not re.fullmatch(r'CSA1\.[A-Za-z0-9_-]{43}', code):
+                raise ValueError('Нужно приглашение владельца для создания аккаунта.')
+        except ValueError as error:
+            QMessageBox.warning(self, 'Проверьте приглашение', str(error))
+            return
+        profile_id = self.profile.profile_id
+        url = self.profile.server_url
+        device_name = self.device_name.text().strip() or 'Мой компьютер'
+        self.signup_button.setEnabled(False)
+        def register():
+            candidate = ClientApi(url)
+            try:
+                return {'health': candidate.health(), 'pairing': candidate.register_account(
+                    username, password, code, device_name, platform.system()),
+                    'profile_id': profile_id, 'server_url': url, 'fingerprint': ''}
+            finally:
+                candidate.close()
+        def done(result):
+            self.signup_button.setEnabled(True)
+            self.signup_code.clear()
+            self.signup_repeat.clear()
+            self._pairing_complete(result)
+        def failed(message):
+            self.signup_button.setEnabled(True)
+            self._connection_failed_for(profile_id, message)
+        self._start_task(register, done, failed)
+
     def login_new_device(self) -> None:
+        if not self.account_login_button.isEnabled() or not self.signup_button.isEnabled():
+            return
         username = self.username.text().strip().casefold()
         password = self.password.text()
         device_name = self.device_name.text().strip()
@@ -1072,10 +1193,11 @@ class ClientWindow(QMainWindow):
                 "Нужны логин, пароль и название устройства.",
             )
             return
-        server_url = CLOUD_ORIGIN
+        server_url = self.profile.server_url
         self.server_url.setText(server_url)
         self.fingerprint.clear()
         self.account_login_button.setEnabled(False)
+        self.signup_button.setEnabled(False)
         self.connection_detail.setText(
             "Проверяем логин и отправляем запрос на подтверждение устройства…"
         )
@@ -1140,6 +1262,7 @@ class ClientWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self.connect_button.setEnabled(True)
             self.account_login_button.setEnabled(True)
+            self.signup_button.setEnabled(True)
             QMessageBox.critical(self, "Токен не сохранён", str(exc))
             return
         self.token = token
@@ -1163,6 +1286,7 @@ class ClientWindow(QMainWindow):
         self.pairing_code.clear()
         self.connect_button.setEnabled(True)
         self.account_login_button.setEnabled(True)
+        self.signup_button.setEnabled(True)
         self.status_button.setEnabled(True)
         self.forget_button.setEnabled(True)
         self.remote_login_button.setEnabled(True)
@@ -1703,6 +1827,7 @@ class ClientWindow(QMainWindow):
     def _connection_failed(self, message: str) -> None:
         self.connect_button.setEnabled(True)
         self.account_login_button.setEnabled(True)
+        self.signup_button.setEnabled(True)
         self.google_login_button.setEnabled(True)
         self._set_connection_state("disconnected", message)
         QMessageBox.warning(self, "Подключение не выполнено", message)

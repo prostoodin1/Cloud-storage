@@ -129,6 +129,12 @@ class ClientApi:
             timeout=10.0,
         )
 
+    def register_account(self, username, password, invitation, device_name, platform):
+        return self._json_request('/v1/auth/register', method='POST', payload={
+            'username': username, 'password': password, 'invitation': invitation,
+            'device_name': device_name, 'platform': platform,
+        }, timeout=15.0)
+
     def login_google_device(self, id_token: str, device_name: str, platform: str) -> dict[str, Any]:
         return self._json_request(
             "/v1/auth/google-device-login",

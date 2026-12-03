@@ -30,6 +30,10 @@ from cloud_storage.core.transfer_io import (
 @pytest.fixture
 def server(tmp_path):
     app = create_app(CoreConfig(data_directory=tmp_path / "core", max_upload_bytes=128*1024**2, lan_enabled=True))
+    # Exercise transfer failures independently of the host volume occupancy.
+    # Production storage policy is unchanged and covered by storage readiness tests.
+    with app.state.runtime.database.transaction() as connection:
+        connection.execute("UPDATE storage_roots SET min_free_bytes=0, max_fill_percent=99 WHERE id='default'")
     client = TestClient(app)
     manager = {"Authorization": "Bearer " + app.state.runtime.secrets.manager_token}
     code = client.get("/v1/admin/dynamic-pairing-code", headers=manager).json()["code"]

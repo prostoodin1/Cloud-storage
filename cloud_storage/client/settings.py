@@ -15,6 +15,8 @@ from cloud_storage.deployment import CLOUD_ORIGIN
 @dataclass(slots=True)
 class ClientProfile:
     profile_id: str = "default"
+    network_id: str = ""
+    server_id: str = ""
     server_url: str = CLOUD_ORIGIN
     server_name: str = "Домашнее облако"
     certificate_fingerprint: str = ""

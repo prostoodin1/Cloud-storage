@@ -47,6 +47,7 @@ export function SettingsScreen({
   onResetPhotoIndex,
   onLockInternet,
   onForget,
+  onSelectServer,
 }: {
   profile: ConnectionProfile;
   spaces: SpaceRecord[];
@@ -58,6 +59,7 @@ export function SettingsScreen({
   onResetPhotoIndex: () => void;
   onLockInternet: () => void;
   onForget: () => void;
+  onSelectServer?: () => void;
 }) {
   const [documents, setDocuments] = useState<DocumentsStatus>({ pending: 0, interrupted: 0, error: '' });
   useEffect(() => {
@@ -82,6 +84,7 @@ export function SettingsScreen({
         <Text style={styles.label}>СЕРВЕР</Text>
         <Text style={styles.value}>{profile.serverName}</Text>
         <Text style={styles.muted}>{profile.serverUrl}</Text>
+        {onSelectServer ? <Button title="Выбрать другой сервер" secondary onPress={onSelectServer} /> : null}
         <Text style={styles.label}>ПОЛЬЗОВАТЕЛЬ</Text>
         <Text style={styles.value}>@{profile.username}</Text>
         <Text style={styles.label}>УСТРОЙСТВО</Text>

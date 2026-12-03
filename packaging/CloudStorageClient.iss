@@ -1,6 +1,6 @@
 #define AppName "Cloud Storage Client"
-#define AppVersion "0.10.8b12"
-#define AppFileVersion "0.10.8.12"
+#define AppVersion "0.10.8b13"
+#define AppFileVersion "0.10.8.13"
 #define AppPublisher "Cloud Storage"
 #define AppExeName "CloudStorageClient.exe"
 #define WinFspMsi "winfsp-2.1.25156.msi"

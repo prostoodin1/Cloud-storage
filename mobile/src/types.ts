@@ -1,6 +1,8 @@
 export type DeviceStatus = 'pending' | 'trusted' | 'revoked' | 'offline';
 
 export interface ConnectionProfile {
+  networkId?: string;
+  serverId?: string;
   userId?: string;
   serverUrl: string;
   serverName: string;

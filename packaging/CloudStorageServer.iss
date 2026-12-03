@@ -1,6 +1,6 @@
 #define AppName "Cloud Storage Server"
-#define AppVersion "0.10.8b12"
-#define AppFileVersion "0.10.8.12"
+#define AppVersion "0.10.8b13"
+#define AppFileVersion "0.10.8.13"
 #define AppPublisher "Cloud Storage"
 #ifndef BuildRoot
   #define BuildRoot GetEnv("CLOUD_STORAGE_BUILD_DIST")
@@ -203,7 +203,8 @@ end;
 
 function BackupServerData: String;
 var
-  DataPath, BackupPath, Stamp: String;
+  DataPath, BackupPath, Stamp, NetworkFile: String;
+  NetworkIndex: Integer;
 begin
   Result := '';
   DataPath := ExpandConstant('{commonappdata}\CloudStorage');
@@ -240,6 +241,19 @@ begin
       Result := 'Не удалось сохранить состояние базы. Обновление остановлено.';
       Exit;
     end;
+  for NetworkIndex := 0 to 3 do begin
+    case NetworkIndex of
+      0: NetworkFile := 'network-directory.db';
+      1: NetworkFile := 'network-directory.db-wal';
+      2: NetworkFile := 'network-directory.db-shm';
+      3: NetworkFile := 'network-membership.bin';
+    end;
+    if FileExists(DataPath + '\' + NetworkFile) then
+      if not CopyFileWithRetry(DataPath + '\' + NetworkFile, BackupPath + '\' + NetworkFile, NetworkIndex in [1, 2]) then begin
+        Result := 'Не удалось сохранить настройки закрытой сети. Обновление остановлено.';
+        Exit;
+      end;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

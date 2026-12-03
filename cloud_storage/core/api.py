@@ -514,6 +514,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         # Scheduled backups and user-defined automation are parked in the 0.10
         # stable line; recovery of interrupted jobs remains enabled at startup.
         runtime.control.start()
+        app.state.network_publisher.start()
         cleanup_stop = asyncio.Event()
         cleanup_task = asyncio.create_task(expire_uploads(cleanup_stop))
         try:
@@ -522,6 +523,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             cleanup_stop.set()
             await cleanup_task
             await upload_completion.close()
+            app.state.network_publisher.stop()
             runtime.control.stop()
             runtime.diagnostics.stop_monitor()
 
@@ -670,6 +672,8 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             "/web/assets/icon-512.png",
             "/web/assets/share.js",
             "/web/assets/share.css",
+            "/v1/auth/register",
+            "/v1/directory/networks",
             "/v1/auth/device-login",
             "/v1/auth/google-device-login",
             "/v1/pairing/redeem",
@@ -689,6 +693,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         }:
             return True
         patterns = (
+            r"/v1/directory/networks(?:/[a-f0-9]{32}(?:/servers(?:/[a-f0-9]{32}(?:/heartbeat)?)?|/server-invitations)?)?",
             r"/v1/spaces/[^/]+/entries",
             r"/v1/spaces/[^/]+/search",
             r"/v1/spaces/[^/]+/directories",
@@ -3190,4 +3195,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         return {"deleted": True, "file": runtime.storage.to_dict(record)}
 
     browser.register(app, redeem_invitation, RedeemInvitationRequest)
+    from cloud_storage.core.network_routes import install_network_routes
+
+    install_network_routes(app, runtime, require_manager, SlidingWindowLimiter(limit=5, window_seconds=3600))
     return app

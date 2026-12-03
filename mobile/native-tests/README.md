@@ -27,7 +27,26 @@ Runner ждёт `waitForIdleSync()` перед обращением к прил�
 ```powershell
 adb shell am instrument -w com.cloudstorage.qa/com.cloudstorage.qa.NativeDocumentsTest
 adb shell am instrument -w com.cloudstorage.qa/com.cloudstorage.qa.NativeWriteTest
+adb shell am instrument -w com.cloudstorage.qa/com.cloudstorage.qa.NativeAtomicQueueTest
 ```
+
+Скрипт `build.ps1` принимает `-SdkDirectory`, `-JavaDirectory`, `-TestKeystore`
+и необязательный `-OutputDirectory`. Он использует Android SDK 36, Build Tools
+36.0.0 и стандартный Android debug-keystore. Минимальный API instrumentation —
+24, как у клиента; `javac --release 8` и D8 обеспечивают совместимость тестов.
+
+`NativeAtomicQueueTest` работает только с отдельным файлом в кэше приложения.
+Он запускает чтение в середине атомарной записи под тем же монитором, который
+использует очередь. На Android 7 с 0.9.16 он воспроизводит откат `new → old`;
+после блокировки чтения в 0.9.17 проходит. Это необходимо, потому что
+[AtomicFile не обеспечивает блокировки потоков](https://developer.android.com/reference/android/util/AtomicFile).
+
+Фаза `diagnose` у `NativeWriteTest` выводит состояние, размер и совпадение
+владельца записей без изменения очереди и без токенов. Для известного файла,
+оставшегося после неудачной проверки 0.9.16, есть фаза `recover-writing`.
+Обычная проверка записи тоже вызывает явное восстановление всех прерванных
+записей; после неё `verify-recovered` проверяет уже серверные байты старого
+файла и отсутствие ожидающей локальной записи.
 
 Первый тест также требует `range-check.bin` размером `4*1024*1024+123`,
 где байт с индексом `i` равен `(i*37+11)%256`.
@@ -53,5 +72,5 @@ Fault injection существует только в этом тестовом f
 `{}` и запустите `recover`, чтобы проверить восстановление исходным аккаунтом.
 
 `NativeDocumentsTest` вызывает и проверяет также кэшируемый путь чтения для
-Android 7. На новом телефоне это проверяет реализацию fallback, но не заменяет
-проверку на устройстве или эмуляторе Android 7.
+Android 7. На эмуляторе API 24 x86_64 с 0.9.17 этот путь, чтение по смещению,
+запись, дописывание и восстановление проверены в настоящем Android runtime.

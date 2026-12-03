@@ -69,12 +69,65 @@ public class NativeWriteTest extends Instrumentation {
                 require(root.moveToFirst() && "Cloud Storage — тест телефона".equals(root.getString(0)),
                     "Refusing to modify a cloud outside the dedicated phone QA fixture");
             }
+            if ("diagnose".equals(phase)) {
+                java.util.List<File> files = (java.util.List<File>) queue("records", new Class<?>[]{Context.class}, getTargetContext());
+                for (File file : files) {
+                    JSONObject record = metadata(file);
+                    note("Queue record: state=" + record.optString("state") + " bytes=" + record.optLong("size")
+                        + " currentIdentity=" + (find(record.getString("id")) != null));
+                }
+                note("Queue status: " + queue("status", new Class<?>[]{Context.class, boolean.class}, getTargetContext(), false));
+                result.putString("stream", "PASS: queue diagnostics collected without changing records\n");
+                finish(-1, result);
+                return;
+            }
             String space;
             try (Cursor cursor = resolver.query(DocumentsContract.buildChildDocumentsUri(authority, "cloud"), new String[]{"document_id", "flags"}, null, null, null)) {
                 require(cursor.moveToFirst(), "No space"); space = cursor.getString(0);
                 require((cursor.getInt(1) & DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0, "Create not advertised");
             }
-            if ("recover".equals(phase)) {
+            if ("verify-recovered".equals(phase)) {
+                byte[] expected = new byte[2 * 1024 * 1024 + 17];
+                for (int i = 0; i < expected.length; i++) expected[i] = (byte) (i * 7 + 3);
+                System.arraycopy(new byte[]{91, 92, 93, 94}, 0, expected, 13, 4);
+                int verified = 0;
+                try (Cursor folders = resolver.query(DocumentsContract.buildChildDocumentsUri(authority, space),
+                        new String[]{"document_id", "_display_name"}, null, null, null)) {
+                    while (folders.moveToNext()) {
+                        if (!folders.getString(1).startsWith("native-write-")) continue;
+                        try (Cursor children = resolver.query(DocumentsContract.buildChildDocumentsUri(authority, folders.getString(0)),
+                                new String[]{"document_id", "_display_name", "_size"}, null, null, null)) {
+                            while (children.moveToNext()) {
+                                if (!"seek-save.bin".equals(children.getString(1)) || children.getLong(2) != expected.length) continue;
+                                String id = children.getString(0);
+                                require(find(id) == null, "Retained source still queued");
+                                require(Arrays.equals(expected, remote(id)), "Recovered server bytes differ");
+                                verified++;
+                            }
+                        }
+                    }
+                }
+                require(verified == 1, "Expected one recovered pre-upgrade file, found " + verified);
+                note("PASS: pre-upgrade retained recording is on the server with exact bytes and no pending source");
+            } else if ("recover-writing".equals(phase)) {
+                java.util.List<File> files = (java.util.List<File>) queue("records", new Class<?>[]{Context.class}, getTargetContext());
+                String id = null;
+                for (File file : files) {
+                    JSONObject record = metadata(file);
+                    if ("writing".equals(record.optString("state")) && record.getString("id").endsWith("/seek-save.bin")
+                        && record.optLong("size") == 2 * 1024 * 1024 + 17 && find(record.getString("id")) != null) {
+                        require(id == null, "Expected one known interrupted QA recording");
+                        id = record.getString("id");
+                    }
+                }
+                require(id != null, "Known interrupted QA recording missing");
+                byte[] expected = new byte[2 * 1024 * 1024 + 17];
+                for (int i = 0; i < expected.length; i++) expected[i] = (byte) (i * 7 + 3);
+                System.arraycopy(new byte[]{91, 92, 93, 94}, 0, expected, 13, 4);
+                queue("status", new Class<?>[]{Context.class, boolean.class}, getTargetContext(), true);
+                uploaded(id, expected);
+                note("PASS: bytes retained by the old AtomicFile failure recovered after upgrade");
+            } else if ("recover".equals(phase)) {
                 java.util.List<File> files = (java.util.List<File>) queue("records", new Class<?>[]{Context.class}, getTargetContext());
                 String id = null;
                 for (File file : files) { JSONObject record = metadata(file); if (record.getString("id").contains("offline-check-")) id = record.getString("id"); }

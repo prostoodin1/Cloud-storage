@@ -25,7 +25,9 @@ final class CloudWriteQueue {
         return directory;
     }
     private static File data(File record) { return new File(record.getPath() + ".bin"); }
-    private static JSONObject read(File file) throws Exception {
+    // AtomicFile has no locking. On older Android, openRead() can restore the
+    // .bak file while startWrite() is still in progress, discarding the commit.
+    private static synchronized JSONObject read(File file) throws Exception {
         return new JSONObject(new String(new AtomicFile(file).readFully(), "UTF-8"));
     }
     private static synchronized void save(File file, JSONObject record) throws Exception {
@@ -34,7 +36,7 @@ final class CloudWriteQueue {
         try { output.write(record.toString().getBytes("UTF-8")); atomic.finishWrite(output); }
         catch (Exception error) { atomic.failWrite(output); throw error; }
     }
-    static List<File> records(Context context) {
+    static synchronized List<File> records(Context context) {
         File[] files = directory(context).listFiles((dir, name) -> name.endsWith(".json"));
         return files == null ? new ArrayList<>() : Arrays.asList(files);
     }
@@ -211,7 +213,7 @@ final class CloudWriteQueue {
         finally { flushing.set(false); }
         return retry;
     }
-    private static void cleanup(File file) throws IOException {
+    private static synchronized void cleanup(File file) throws IOException {
         File bytes = data(file);
         if (bytes.exists() && !bytes.delete()) throw new IOException("Local cleanup pending");
         new AtomicFile(file).delete();

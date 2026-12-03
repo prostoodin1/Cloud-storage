@@ -17,6 +17,7 @@ function loadApi(fetch) {
     clearTimeout,
     require(name) {
       if (name === 'expo/fetch') return { fetch };
+      if (name === './documents') return { hasCloudCertificatePin: async () => false };
       throw new Error(name);
     },
   });
@@ -99,7 +100,7 @@ function load(total = 40 * MiB, downloadSize = total, downloadFailure = false, r
     if (name === './api') return { ApiError };
     throw new Error(name);
   } });
-  return { ...exports, files, contents, ApiError };
+  return { ...exports, files, contents, ApiError, File };
 }
 
 const initial = { id: 'job', direction: 'upload', localUri: 'source', logicalPath: 'file.bin',
@@ -163,6 +164,54 @@ test('only a complete download replaces the existing file', async () => {
     { ...initial, direction: 'download', localUri: 'destination' }, () => {});
   assert.equal(result.status, 'completed');
   assert.equal(mod.files.get('destination'), 40 * MiB);
+});
+
+for (const fail of [false, true]) {
+  test(`pinned full download uses API stream and preserves destination on failure (${fail})`, async () => {
+    const mod = load(5);
+    let reads = 0, canceled = false;
+    const api = {
+      hasPinnedCertificate: async () => true,
+      downloadFull: async () => ({ status: 200, headers: { get: () => '5' }, body: { getReader: () => ({
+        async read() {
+          if (reads++ === 0) return { done: false, value: Buffer.from(fail ? 'abc' : 'abcde') };
+          if (fail) throw new TypeError('network lost');
+          return { done: true };
+        },
+        async cancel() { canceled = true; }, releaseLock() {},
+      }) } }),
+    };
+    const record = { ...initial, direction: 'download', localUri: 'destination', totalBytes: 5 };
+    if (fail) {
+      await assert.rejects(mod.runDownloadTransfer(api, record, () => {}));
+      assert.equal(mod.files.get('destination'), 99);
+    } else {
+      await mod.runDownloadTransfer(api, record, () => {});
+      assert.equal(mod.contents.get('destination').toString(), 'abcde');
+    }
+    assert.equal(canceled, true);
+  });
+}
+
+test('pinned empty full download is accepted without a response body', async () => {
+  const mod = load(0);
+  await mod.runDownloadTransfer({ hasPinnedCertificate: async () => true,
+    downloadFull: async () => ({ status: 200, headers: { get: () => '0' }, body: null }),
+  }, { ...initial, direction: 'download', localUri: 'destination', totalBytes: 0 }, () => {});
+  assert.equal(mod.files.get('destination'), 0);
+});
+
+test('pinned response is canceled when local storage cannot be opened', async () => {
+  const mod = load(5);
+  mod.File.prototype.open = () => { throw new Error('disk unavailable'); };
+  let canceled = false;
+  await assert.rejects(mod.runDownloadTransfer({ hasPinnedCertificate: async () => true,
+    downloadFull: async () => ({ status: 200, headers: { get: () => '5' }, body: { getReader: () => ({
+      async cancel() { canceled = true; }, releaseLock() {},
+    }) } }),
+  }, { ...initial, direction: 'download', localUri: 'destination', totalBytes: 5 }, () => {}));
+  assert.equal(canceled, true);
+  assert.equal(mod.files.get('destination'), 99);
 });
 
 function responseRange(bytes, offset, total, fail = false) {

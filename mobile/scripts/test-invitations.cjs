@@ -9,7 +9,7 @@ const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/inv
 }).outputText;
 const exportsObject = {};
 vm.runInNewContext(code, { exports: exportsObject, URL });
-const { parseInvitation } = exportsObject;
+const { parseInvitation, isLocalCloudAddress } = exportsObject;
 const dynamicCode = require('./fixtures/dynamic-code.json').code;
 
 test('real Python CS3 fixture fills address without modifying signed code', () => {
@@ -40,7 +40,26 @@ test('invitation fills account and cloud address without a password', () => {
   assert.equal(result.code, 'ABCD-1234');
   assert.equal(result.serverUrl, 'https://cloud.example');
   assert.equal(result.username, 'phoneqa');
-  assert.equal(Object.keys(result).sort().join(','), 'code,serverUrl,serverUrls,username');
+  assert.equal(result.certificateFingerprint, '');
+});
+
+test('LAN certificate fingerprints survive both CS3 and legacy links', () => {
+  const payload = JSON.parse(Buffer.from(dynamicCode.split('.')[1], 'base64url').toString());
+  payload.f = 'AB'.repeat(32);
+  const code = `CS3.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${'a'.repeat(43)}`;
+  assert.equal(parseInvitation(code).certificateFingerprint, 'ab'.repeat(32));
+  const link = `cloudstorage://pair?code=ABCD1234&server=https://192.168.1.2:8765&fingerprint=${'AB:'.repeat(31)}AB`;
+  assert.equal(parseInvitation(link).certificateFingerprint, 'ab'.repeat(32));
+  assert.throws(() => parseInvitation(link + '&fingerprint=' + 'ab'.repeat(32)));
+  assert.throws(() => parseInvitation(link.replace('AB:', 'XX:')));
+});
+
+test('LAN alternatives are distinguished from public TLS endpoints', () => {
+  for (const host of ['192.168.1.2', '10.0.2.2', '172.16.0.1', '172.31.255.255', '127.0.0.1', 'localhost', 'cloud.local', '[::1]', '[fd00::1]', '[fe80::1]'])
+    assert.equal(isLocalCloudAddress(`https://${host}:8765`), true, host);
+  for (const host of ['172.32.0.1', '8.8.8.8', 'cloud.example', '[2001:4860::1]'])
+    assert.equal(isLocalCloudAddress(`https://${host}`), false, host);
+  assert.equal(isLocalCloudAddress('http://192.168.1.2'), false);
 });
 
 test('fallback addresses are deduplicated and unrelated protocols are ignored', () => {

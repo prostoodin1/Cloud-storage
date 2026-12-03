@@ -47,6 +47,7 @@ public class CloudDocumentsProvider extends DocumentsProvider {
         URL url = new URL(base + route);
         if (!"https".equals(url.getProtocol())) throw new IOException("HTTPS required");
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        CloudTls.configure(getContext(), connection);
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(20000);
         connection.setInstanceFollowRedirects(false);

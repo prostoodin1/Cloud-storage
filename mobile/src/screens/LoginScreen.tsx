@@ -6,7 +6,8 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 
 import { CloudApi } from '../api';
-import { parseInvitation } from '../invitations';
+import { isLocalCloudAddress, parseInvitation } from '../invitations';
+import { trustCloudCertificate } from '../documents';
 import { Brand, Button, Card, Field, Notice, Screen, Title } from '../components/Ui';
 import { colors, radius, spacing } from '../theme';
 import type { ConnectionProfile, PairingResult } from '../types';
@@ -23,6 +24,7 @@ export function LoginScreen({
   const [mode, setMode] = useState<Mode>('account');
   const [serverUrl, setServerUrl] = useState(initialServerUrl);
   const [serverUrls, setServerUrls] = useState<string[]>([]);
+  const [certificateFingerprint, setCertificateFingerprint] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [link, setLink] = useState('');
@@ -67,6 +69,8 @@ export function LoginScreen({
         username?: unknown;
         one_time_code?: unknown;
         login_link?: unknown;
+        certificate_fingerprint?: unknown;
+        certificate_fingerprints?: unknown;
       };
       if (!['cloud-storage-access-v1', 'cloud-storage-access-v2'].includes(String(value.format))) {
         throw new Error('Это не файл доступа Cloud Storage.');
@@ -79,13 +83,16 @@ export function LoginScreen({
       if (!importedServerUrl) throw new Error('В файле нет рабочего адреса сервера.');
       const importedCode = String(value.one_time_code ?? '').trim();
       const importedUsername = String(value.username ?? '').trim();
+      const importedPins = value.certificate_fingerprints && typeof value.certificate_fingerprints === 'object'
+        ? value.certificate_fingerprints as Record<string, unknown> : {};
+      const importedFingerprint = String(importedPins[importedServerUrl] ?? value.certificate_fingerprint ?? '').trim();
       if (!importedCode || !importedUsername) {
         throw new Error('В файле не хватает данных входа.');
       }
       applyInvitation(
         typeof value.login_link === 'string' && value.login_link
           ? value.login_link
-          : `cloudstorage://pair?code=${encodeURIComponent(importedCode)}&server=${encodeURIComponent(importedServerUrl)}&username=${encodeURIComponent(importedUsername)}${importedAddresses.slice(1).map((address) => `&alt=${encodeURIComponent(address)}`).join('')}`,
+          : `cloudstorage://pair?code=${encodeURIComponent(importedCode)}&server=${encodeURIComponent(importedServerUrl)}&username=${encodeURIComponent(importedUsername)}${importedFingerprint ? `&fingerprint=${encodeURIComponent(importedFingerprint)}` : ''}${importedAddresses.slice(1).map((address) => `&alt=${encodeURIComponent(address)}`).join('')}`,
       );
     } catch (reason) {
       setError(
@@ -98,6 +105,7 @@ export function LoginScreen({
     const invitation = parseInvitation(value);
     setServerUrl(invitation.serverUrl);
     setServerUrls(invitation.serverUrls);
+    setCertificateFingerprint(invitation.certificateFingerprint);
     if (invitation.username) setUsername(invitation.username);
     setLink(value.trim());
     setPassword('');
@@ -151,6 +159,9 @@ export function LoginScreen({
       let lastError: unknown = null;
       for (const candidate of targetServers) {
         try {
+          if (candidate === serverUrl || isLocalCloudAddress(candidate)) {
+            await trustCloudCertificate(candidate, certificateFingerprint);
+          }
           const api = new CloudApi(candidate);
           const health = await api.health();
           const result = await api.loginNewDevice(
@@ -214,6 +225,7 @@ export function LoginScreen({
               onChangeText={(value) => {
                 setServerUrl(value);
                 setServerUrls([]);
+                setCertificateFingerprint('');
                 setConnectionHint('');
               }}
               placeholder="https://cloud.example.com"

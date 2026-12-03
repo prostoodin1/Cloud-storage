@@ -39,6 +39,12 @@ module.exports = config => {
       }
       config.modResults.contents = config.modResults.contents.replace(marker, marker + '\n          ' + registration);
     }
+    const tlsRegistration = 'com.cloudstorage.mobile.documents.CloudTls.install(this)';
+    if (!config.modResults.contents.includes(tlsRegistration)) {
+      const initialization = 'loadReactNative(this)';
+      if (!config.modResults.contents.includes(initialization)) throw new Error('Cannot initialize cloud TLS transport');
+      config.modResults.contents = config.modResults.contents.replace(initialization, tlsRegistration + '\n    ' + initialization);
+    }
     return config;
   });
   return withDangerousMod(config, ['android', async config => {

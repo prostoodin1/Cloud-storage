@@ -3,6 +3,19 @@ import type { ConnectionProfile } from './types';
 
 export type DocumentsStatus = { pending: number; interrupted: number; error: string };
 
+export async function trustCloudCertificate(address: string, fingerprint: string): Promise<void> {
+  if (!fingerprint) return;
+  if (Platform.OS !== 'android' || !NativeModules.CloudDocuments?.setCertificatePin) {
+    throw new Error('Подключение с собственным сертификатом недоступно в этой сборке.');
+  }
+  await NativeModules.CloudDocuments.setCertificatePin(address, fingerprint);
+}
+
+export async function hasCloudCertificatePin(address: string): Promise<boolean> {
+  if (Platform.OS !== 'android' || !NativeModules.CloudDocuments?.certificatePin) return false;
+  return Boolean(await NativeModules.CloudDocuments.certificatePin(address));
+}
+
 export async function openDocuments(): Promise<void> {
   if (Platform.OS !== 'android' || !NativeModules.CloudDocuments?.openDrive) {
     throw new Error('Облако в проводнике недоступно в этой сборке.');

@@ -1,6 +1,11 @@
 // Scope the compiler workaround to the Expo module that crashes while reading
 // precompiled headers in the Windows NDK r27 toolchain.
 gradle.beforeProject { project ->
+    project.plugins.withId('com.facebook.react') {
+        if (project.name == 'app') {
+            project.extensions.getByName('react').extraPackagerArgs.addAll(['--max-workers', '2'])
+        }
+    }
     project.plugins.withId('com.android.library') {
         if (project.name == 'expo-modules-core') {
             project.extensions.getByName('android').defaultConfig.externalNativeBuild.cmake.arguments.add(

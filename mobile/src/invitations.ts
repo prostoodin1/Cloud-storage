@@ -3,7 +3,20 @@ export type Invitation = {
   serverUrl: string;
   serverUrls: string[];
   username: string;
+  certificateFingerprint: string;
 };
+
+export function isLocalCloudAddress(address: string): boolean {
+  const parsed = new URL(address);
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.local') || host === '::1'
+    || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) return true;
+  const parts = host.split('.').map(Number);
+  return parts.length === 4 && parts.every(value => Number.isInteger(value) && value >= 0 && value <= 255)
+    && (parts[0] === 10 || parts[0] === 127 || (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31)
+      || (parts[0] === 192 && parts[1] === 168) || (parts[0] === 169 && parts[1] === 254));
+}
 
 function serverAddress(value: unknown): string {
   if (typeof value !== 'string') throw new Error('В коде нет адреса облака.');
@@ -66,6 +79,7 @@ function parseDynamicCode(candidate: string): Invitation {
     serverUrl,
     serverUrls: [...new Set([serverUrl, ...payload.a.map(serverAddress)])],
     username: '',
+    certificateFingerprint: payload.f.toLowerCase(),
   };
 }
 
@@ -81,10 +95,13 @@ export function parseInvitation(value: string): Invitation {
   const alternateUrls = parsed.searchParams.getAll('alt')
     .filter(item => /^https?:\/\//i.test(item)).map(serverAddress);
   const username = (parsed.searchParams.get('username') ?? '').trim();
+  const certificateFingerprint = (parsed.searchParams.get('fingerprint') ?? '').replace(/:/g, '').trim().toLowerCase();
   if (!/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/.test(code) || username.length > 128
+    || !/^(?:[a-f0-9]{64})?$/.test(certificateFingerprint)
+    || parsed.searchParams.getAll('fingerprint').length > 1
     || parsed.searchParams.getAll('code').length !== 1
     || parsed.searchParams.getAll('server').length !== 1 || alternateUrls.length > 8) {
     throw new Error('Ссылка подключения повреждена или не содержит адрес сервера.');
   }
-  return { code, serverUrl, serverUrls: [...new Set([serverUrl, ...alternateUrls])], username };
+  return { code, serverUrl, serverUrls: [...new Set([serverUrl, ...alternateUrls])], username, certificateFingerprint };
 }

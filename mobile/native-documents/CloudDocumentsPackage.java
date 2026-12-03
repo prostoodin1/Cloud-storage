@@ -20,6 +20,18 @@ public class CloudDocumentsPackage implements ReactPackage {
         SessionModule(ReactApplicationContext context) { super(context); }
         public String getName() { return "CloudDocuments"; }
         @ReactMethod
+        public void setCertificatePin(String address, String fingerprint, Promise promise) {
+            new Thread(() -> {
+                try { CloudTls.verifyAndSetPin(getReactApplicationContext(), address, fingerprint); promise.resolve(null); }
+                catch (Exception error) { promise.reject("CLOUD_CERTIFICATE", "Сервер недоступен или сертификат не совпадает. Проверьте адрес и актуальность кода.", error); }
+            }, "cloud-certificate-check").start();
+        }
+        @ReactMethod
+        public void certificatePin(String address, Promise promise) {
+            try { promise.resolve(CloudTls.pin(getReactApplicationContext(), address)); }
+            catch (Exception error) { promise.reject("CLOUD_CERTIFICATE", "Не удалось проверить сертификат облака", error); }
+        }
+        @ReactMethod
         public void setSession(String json, Promise promise) {
             try {
                 CloudSession.save(getReactApplicationContext(), json);

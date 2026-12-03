@@ -1,6 +1,7 @@
 /data/
 /credentials.json
 /faults.json
+/tls-events.jsonl
 /classes/
 /dex/
 /out/

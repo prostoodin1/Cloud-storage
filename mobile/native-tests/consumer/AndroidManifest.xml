@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.cloudstorage.consumerqa">
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
+  <application android:label="Cloud Storage writer QA">
+    <activity android:name="com.cloudstorage.consumerqa.WriterActivity" android:exported="true" />
+  </application>
+  <instrumentation android:name="com.cloudstorage.consumerqa.ConsumerWriteTest" android:targetPackage="com.cloudstorage.consumerqa" android:label="External SAF write test" />
+</manifest>

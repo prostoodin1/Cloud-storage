@@ -4,4 +4,6 @@
   <instrumentation android:name="com.cloudstorage.qa.NativeDocumentsTest" android:targetPackage="com.cloudstorage.mobile" android:label="Cloud documents tests" />
   <instrumentation android:name="com.cloudstorage.qa.NativeWriteTest" android:targetPackage="com.cloudstorage.mobile" android:label="Cloud write tests" />
   <instrumentation android:name="com.cloudstorage.qa.NativeAtomicQueueTest" android:targetPackage="com.cloudstorage.mobile" android:label="Atomic queue tests" />
+  <instrumentation android:name="com.cloudstorage.qa.NativeTlsTest" android:targetPackage="com.cloudstorage.mobile" android:label="Native TLS tests" />
+  <instrumentation android:name="com.cloudstorage.qa.NativeDownloadTest" android:targetPackage="com.cloudstorage.mobile" android:label="Client download verification" />
 </manifest>

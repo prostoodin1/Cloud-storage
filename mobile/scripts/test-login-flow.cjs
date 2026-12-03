@@ -14,6 +14,8 @@ function screenHarness() {
   let cursor = 0;
   const requests = [];
   const connected = [];
+  const pins = [];
+  const timeline = [];
   const react = {
     useState(initial) {
       const index = cursor++;
@@ -38,9 +40,10 @@ function screenHarness() {
   const invitations = load(path.join(__dirname, '../src/invitations.ts'), {});
   class CloudApi {
     constructor(url) { this.serverUrl = url; }
-    async health() { requests.push(['health', this.serverUrl]); return { server_name: 'QA' }; }
+    async health() { timeline.push('health'); requests.push(['health', this.serverUrl]); return { server_name: 'QA' }; }
     async loginNewDevice(username, password) {
       requests.push(['login', this.serverUrl, username, password]);
+      timeline.push('login');
       return { device: { id: 'test-device', user_id: 'existing-account', username, name: 'QA phone', status: 'pending' } };
     }
     async redeemInvitation() { throw new Error('Phone must never redeem a registration code'); }
@@ -55,6 +58,9 @@ function screenHarness() {
     'expo-file-system': {},
     '../api': { CloudApi },
     '../invitations': invitations,
+    '../documents': { trustCloudCertificate: async (address, fingerprint) => {
+      if (fingerprint) { pins.push([address, fingerprint]); timeline.push('pin'); }
+    } },
     '../components/Ui': { Brand: 'Brand', Button: 'Button', Card: 'Card', Field: 'Field', Notice: 'Notice', Screen: 'Screen', Title: 'Title' },
     '../theme': { colors: {}, radius: {}, spacing: {} },
   });
@@ -76,7 +82,7 @@ function screenHarness() {
     return found.props;
   }
   render();
-  return { render, find, requests, connected };
+  return { render, find, requests, connected, pins, timeline };
 }
 
 test('CS3 paste selects cloud then requires existing-account password before any request', async () => {
@@ -102,6 +108,23 @@ test('CS3 paste selects cloud then requires existing-account password before any
     ['health', 'https://cloud.example'], ['login', 'https://cloud.example', 'existing', 'test-password'],
   ]);
   assert.equal(ui.connected.length, 1);
+});
+
+test('LAN code configures its exact fingerprint before credentials are sent', async () => {
+  const payload = JSON.parse(Buffer.from(dynamicCode.split('.')[1], 'base64url').toString());
+  payload.s = 'https://192.168.1.2:8765';
+  payload.f = 'ab'.repeat(32);
+  const code = `CS3.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${'a'.repeat(43)}`;
+  const ui = screenHarness();
+  ui.find('title', 'Код или ссылка').onPress(); ui.render();
+  ui.find('label', 'Код или ссылка из Server Manager').onChangeText(code); ui.render();
+  await ui.find('title', 'Продолжить').onPress(); ui.render();
+  assert.deepEqual(ui.pins, []);
+  ui.find('label', 'Логин').onChangeText('existing');
+  ui.find('label', 'Пароль').onChangeText('test-password'); ui.render();
+  await ui.find('title', 'Войти').onPress();
+  assert.deepEqual(ui.pins, [['https://192.168.1.2:8765', 'ab'.repeat(32)]]);
+  assert.deepEqual(ui.timeline, ['pin', 'health', 'login']);
 });
 
 test('QR opens account login and editing address discards previous fallbacks', async () => {

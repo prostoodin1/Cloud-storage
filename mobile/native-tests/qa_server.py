@@ -1,9 +1,12 @@
+import asyncio
 import json
+import os
 import secrets
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+
 from cloud_storage.core.api import create_app
 from cloud_storage.core.config import CoreConfig
 
@@ -11,16 +14,46 @@ HERE = Path(__file__).resolve().parent
 
 
 def factory():
+    return _factory(False, 18782)
+
+
+def lan_factory():
+    return _factory(True, int(os.environ.get("CLOUD_QA_LAN_PORT", "18782")))
+
+
+def _factory(lan_enabled, lan_port):
     app = create_app(CoreConfig(
         data_directory=HERE / "data", port=18780,
+        lan_enabled=lan_enabled, lan_port=lan_port,
         cloudflare_enabled=True, cloudflare_port=18781,
         cloudflare_executable="missing-test-cloudflared", remote_pairing_enabled=True,
         server_name="Cloud Storage — тест телефона",
     ))
     @app.middleware("http")
     async def inject_test_fault(request, call_next):
+        if request.url.path.startswith("/v1/qa/"):
+            with (HERE / "tls-events.jsonl").open("a", encoding="utf-8") as events:
+                events.write(json.dumps({"path": request.url.path, "port": request.url.port}) + "\n")
+            if request.url.path == "/v1/qa/redirect":
+                return RedirectResponse("/v1/qa/redirect-target", status_code=307)
+            if request.url.path == "/v1/qa/echo":
+                return Response(await request.body(), media_type=request.headers.get("Content-Type", "application/octet-stream"),
+                                headers={"X-QA-Method": request.method})
+            if request.url.path == "/v1/qa/slow-stream":
+                async def stream():
+                    yield b"a" * 65536
+                    await asyncio.sleep(10)
+                    yield b"z"
+                return StreamingResponse(stream(), headers={"Content-Length": "65537"})
+            return JSONResponse({"ok": True})
         fault_file = HERE / "faults.json"
         faults = json.loads(fault_file.read_text()) if fault_file.exists() else {}
+        if faults.get("ignore_ranges") and request.method == "GET" and "/files/" in request.url.path:
+            had_range = any(key.lower() == b"range" for key, _ in request.scope["headers"])
+            with (HERE / "tls-events.jsonl").open("a", encoding="utf-8") as events:
+                events.write(json.dumps({"path": "file-range-suppressed", "had_range": had_range}) + "\n")
+            request.scope["headers"] = [(key, value) for key, value in request.scope["headers"]
+                                        if key.lower() not in {b"range", b"if-range"}]
         upload_route = request.url.path.startswith("/v1/uploads/") or request.url.path.endswith("/uploads")
         if faults.get("fail_uploads") and upload_route:
             return JSONResponse({"detail": "synthetic upload outage"}, status_code=503)

@@ -21,10 +21,12 @@ export function TransfersScreen({
   transfers,
   onRetry,
   onClearCompleted,
+  onShareFile,
 }: {
   transfers: TransferRecord[];
   onRetry: (id: string) => void;
   onClearCompleted: () => void;
+  onShareFile: (id: string) => void;
 }) {
   const active = transfers.filter((item) => item.status !== 'completed').length;
   return (
@@ -55,6 +57,9 @@ export function TransfersScreen({
               <View style={[styles.fill, { width: `${progress}%` }]} />
             </View>
             {transfer.error ? <Text style={styles.error}>{transfer.error}</Text> : null}
+            {transfer.direction === 'download' && transfer.status === 'completed' ? (
+              <Button title="Поделиться файлом" onPress={() => onShareFile(transfer.id)} secondary />
+            ) : null}
             {transfer.status === 'failed' || transfer.status === 'paused' ? (
               <Button title="Повторить" onPress={() => onRetry(transfer.id)} secondary />
             ) : null}

@@ -1,4 +1,5 @@
 import { fetch } from 'expo/fetch';
+import { hasCloudCertificatePin } from './documents';
 
 import type {
   FileEntry,
@@ -291,6 +292,20 @@ export class CloudApi {
 
   fileHeaders(): Record<string, string> {
     return this.authorizationHeaders();
+  }
+
+  hasPinnedCertificate(): Promise<boolean> {
+    return hasCloudCertificatePin(this.serverUrl);
+  }
+
+  async downloadFull(spaceId: string, logicalPath: string) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      return await fetch(this.fileUrl(spaceId, logicalPath), {
+        headers: this.fileHeaders(), redirect: 'error', signal: controller.signal,
+      });
+    } finally { clearTimeout(timer); }
   }
 
   async downloadRange(spaceId: string, logicalPath: string, offset: number, length: number, sha256: string) {

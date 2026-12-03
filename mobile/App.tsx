@@ -336,13 +336,6 @@ function MainApp() {
         transferRetryAfter.current.delete(id);
         transferRetryAttempts.current.delete(id);
         if (completed.direction === 'upload') void loadEntries();
-        if (
-          completed.direction === 'download' &&
-          completed.status === 'completed' &&
-          (await Sharing.isAvailableAsync())
-        ) {
-          await Sharing.shareAsync(completed.localUri);
-        }
       } catch (error) {
         if (error instanceof TransferLeaseLost) return;
         const latest = transferRef.current.find((item) => item.id === id) ?? record;
@@ -495,6 +488,19 @@ function MainApp() {
     const next = transferRef.current.filter((item) => item.status !== 'completed');
     setTransfers(next);
     persistTransfers(next);
+  };
+
+  const shareDownloadedFile = async (id: string) => {
+    const record = transferRef.current.find((item) => item.id === id);
+    if (!record || record.direction !== 'download' || record.status !== 'completed') return;
+    try {
+      const file = new File(record.localUri);
+      if (!file.exists) throw new Error('Файл больше не находится на телефоне. Скачайте его снова.');
+      if (!(await Sharing.isAvailableAsync())) throw new Error('На устройстве недоступно меню передачи файлов.');
+      await Sharing.shareAsync(file.uri);
+    } catch (error) {
+      Alert.alert('Не удалось передать файл', error instanceof Error ? error.message : 'Повторите попытку.');
+    }
   };
 
   const savePhotoBackup = useCallback((next: PhotoBackupSettings) => {
@@ -787,7 +793,8 @@ function MainApp() {
         />
       ) : null}
       {mobileVariant === 'client' && tab === 'transfers' ? (
-        <TransfersScreen transfers={transfers} onRetry={retryTransfer} onClearCompleted={clearCompleted} />
+        <TransfersScreen transfers={transfers} onRetry={retryTransfer} onClearCompleted={clearCompleted}
+          onShareFile={(id) => void shareDownloadedFile(id)} />
       ) : null}
       {tab === 'settings' ? (
         <SettingsScreen

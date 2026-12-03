@@ -7,9 +7,12 @@ from PySide6.QtCore import Qt, QThreadPool, QTimer
 from PySide6.QtWidgets import QApplication
 
 from cloud_storage.client.window import ClientWindow
+from cloud_storage.client.settings import ClientSettingsStore
 from cloud_storage.client.windows_session import relaunch_as_desktop_user
 from cloud_storage.single_instance import SingleInstance
 from cloud_storage.ui.theme import apply_theme
+from cloud_storage.ui.startup_update import check_before_start
+from cloud_storage.updates import UpdateService
 
 
 def _activate(window: ClientWindow) -> None:
@@ -45,7 +48,12 @@ def main() -> int:
         return 0
     apply_theme(app)
     smoke_test = "--smoke-test" in sys.argv
-    window = ClientWindow(smoke_test=smoke_test)
+    store = ClientSettingsStore()
+    if not smoke_test and not check_before_start(UpdateService("client", store.data_directory)):
+        instance.close()
+        return 0
+    window = ClientWindow(store=store, smoke_test=smoke_test)
+    window.update_page.startup_timer.stop()
     instance.set_activation_handler(lambda: _activate(window))
     app.aboutToQuit.connect(instance.close)
     app.aboutToQuit.connect(window._prepare_shutdown)

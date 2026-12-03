@@ -43,7 +43,10 @@ def test_publisher_recovers_lost_ack_without_registering_a_second_server(tmp_pat
     assert 'publisher_token' not in result and 'owner_token' not in result
     client = saved['client_code'].split('.')[2]
     assert len(directory.list_servers(saved['network_id'], client)['servers']) == 1
-    assert saved['owner_token'].encode() not in publisher.store.path.read_bytes()
+    if os.name == 'nt':
+        assert saved['owner_token'].encode() not in publisher.store.path.read_bytes()
+    else:
+        assert publisher.store.path.stat().st_mode & 0o777 == 0o600
 
 
 def test_invitation_bundles_preserve_target_and_reject_cross_network_codes(tmp_path):

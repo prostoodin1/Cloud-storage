@@ -2985,6 +2985,13 @@ class ClientWindow(QMainWindow):
             return
         self._prepare_shutdown()
         event.accept()
+        # Tray support disables Qt's automatic last-window shutdown. A real
+        # close must still terminate the application when hiding is disabled.
+        if self.tray_icon is not None:
+            self.tray_icon.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _prepare_shutdown(self) -> None:
         if self._shutdown_prepared:

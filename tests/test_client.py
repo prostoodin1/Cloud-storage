@@ -30,6 +30,24 @@ from cloud_storage.core.config import CoreConfig
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def test_real_close_quits_even_when_tray_disabled_last_window_shutdown(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    app = SimpleNamespace(quit=lambda: calls.append("quit"))
+    monkeypatch.setattr("cloud_storage.client.window.QApplication",
+                        SimpleNamespace(instance=lambda: app))
+    window = SimpleNamespace(
+        _quit_requested=False,
+        profile=SimpleNamespace(close_to_tray=False),
+        tray_icon=SimpleNamespace(hide=lambda: calls.append("hide")),
+        _prepare_shutdown=lambda: calls.append("shutdown"),
+    )
+    event = SimpleNamespace(accept=lambda: calls.append("accept"))
+    ClientWindow.closeEvent(window, event)
+    assert calls == ["shutdown", "accept", "hide", "quit"]
+
+
 def test_client_profile_and_device_token_are_persisted(tmp_path) -> None:
     store = ClientSettingsStore(tmp_path)
     profile = ClientProfile(
@@ -303,6 +321,13 @@ def test_client_api_pairing_and_file_round_trip(tmp_path) -> None:
         port = probe.getsockname()[1]
     config = CoreConfig(data_directory=tmp_path / "core", port=port, max_upload_bytes=1024**2)
     app = create_app(config)
+    # Match the temporary storage limits used by the core API fixtures. This
+    # test exercises authentication and transfer integrity on a small payload.
+    with app.state.runtime.database.transaction() as connection:
+        connection.execute(
+            "UPDATE storage_roots SET min_free_bytes = 0, max_fill_percent = 99 "
+            "WHERE id = 'default'"
+        )
     server = uvicorn.Server(
         uvicorn.Config(
             app,

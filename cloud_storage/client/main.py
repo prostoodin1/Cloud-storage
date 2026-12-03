@@ -6,12 +6,14 @@ import sys
 from PySide6.QtCore import Qt, QThreadPool, QTimer
 from PySide6.QtWidgets import QApplication
 
-from cloud_storage.client.window import ClientWindow
+from cloud_storage import __version__
+from cloud_storage.client.diagnostics import ClientDiagnostics, client_diagnostics
 from cloud_storage.client.settings import ClientSettingsStore
+from cloud_storage.client.window import ClientWindow
 from cloud_storage.client.windows_session import relaunch_as_desktop_user
 from cloud_storage.single_instance import SingleInstance
-from cloud_storage.ui.theme import apply_theme
 from cloud_storage.ui.startup_update import check_before_start
+from cloud_storage.ui.theme import apply_theme
 from cloud_storage.updates import UpdateService
 
 
@@ -49,9 +51,24 @@ def main() -> int:
     apply_theme(app)
     smoke_test = "--smoke-test" in sys.argv
     store = ClientSettingsStore()
+    with client_diagnostics(store.data_directory) as diagnostics:
+        return _run_client(app, instance, store, smoke_test, diagnostics)
+
+
+def _run_client(app: QApplication, instance: SingleInstance, store: ClientSettingsStore,
+                smoke_test: bool, diagnostics: ClientDiagnostics | None) -> int:
+    def record(message: str) -> None:
+        if diagnostics is not None:
+            diagnostics.event(message)
+
+    app.aboutToQuit.connect(lambda: record("application_about_to_quit"))
+    record(f"client_version={__version__}")
+    record("startup_update_begin")
     if not smoke_test and not check_before_start(UpdateService("client", store.data_directory)):
+        record("startup_update_installer_launched")
         instance.close()
         return 0
+    record("startup_update_finished workspace_allowed")
     window = ClientWindow(store=store, smoke_test=smoke_test)
     window.update_page.startup_timer.stop()
     instance.set_activation_handler(lambda: _activate(window))
@@ -63,6 +80,7 @@ def main() -> int:
         return app.exec()
     if "--minimized" not in sys.argv or window.tray_icon is None:
         window.show()
+    record("workspace_ready")
     return app.exec()
 
 

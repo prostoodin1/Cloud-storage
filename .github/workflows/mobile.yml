@@ -21,6 +21,8 @@ defaults:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -31,23 +33,38 @@ jobs:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: mobile/pnpm-lock.yaml
+      - name: Read and validate mobile version
+        id: version
+        run: |
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const app = JSON.parse(fs.readFileSync('app.json', 'utf8')).expo;
+          if (!/^\d+\.\d+\.\d+$/.test(pkg.version) || app.version !== pkg.version) {
+            throw new Error('Mobile package.json and app.json must have the same valid version');
+          }
+          console.log(`value=${pkg.version}`);
+          NODE
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:transfers
+      - run: pnpm test:invitations
+      - run: pnpm test:login
       - run: pnpm doctor
       - run: pnpm exec expo export --platform android --output-dir dist-android
       - run: pnpm exec expo export --platform ios --output-dir dist-ios
 
   android-release:
+    needs: validate
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
           - variant: client
-            output: CloudStorage-Mobile-Client-0.9.14-android.apk
+            output: CloudStorage-Mobile-Client-${{ needs.validate.outputs.version }}-android.apk
           - variant: manager
-            output: CloudStorage-Mobile-Manager-0.9.14-android.apk
+            output: CloudStorage-Mobile-Manager-${{ needs.validate.outputs.version }}-android.apk
     env:
       EXPO_PUBLIC_APP_VARIANT: ${{ matrix.variant }}
     steps:
@@ -93,11 +110,12 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk "release/$MOBILE_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-android-release
+          name: CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-android-release
           path: mobile/release/*
           if-no-files-found: error
 
   android-screenshot:
+    needs: validate
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -151,14 +169,15 @@ jobs:
             adb shell monkey -p ${{ matrix.package }} 1
             sleep 8
             mkdir -p mobile/screenshots
-            adb exec-out screencap -p > mobile/screenshots/CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-android.png
+            adb exec-out screencap -p > mobile/screenshots/CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-android.png
       - uses: actions/upload-artifact@v4
         with:
-          name: CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-android-screenshot
+          name: CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-android-screenshot
           path: mobile/screenshots/*.png
           if-no-files-found: error
 
   ios-simulator:
+    needs: validate
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -167,13 +186,13 @@ jobs:
         include:
           - variant: client
             bundle: com.cloudstorage.mobile
-            output: CloudStorage-Mobile-Client-0.9.14-apple-simulator.zip
-            device_output: CloudStorage-Mobile-Client-0.9.14-unsigned.ipa
+            output: CloudStorage-Mobile-Client-${{ needs.validate.outputs.version }}-apple-simulator.zip
+            device_output: CloudStorage-Mobile-Client-${{ needs.validate.outputs.version }}-unsigned.ipa
             screenshot_screen: files
           - variant: manager
             bundle: com.cloudstorage.manager
-            output: CloudStorage-Mobile-Manager-0.9.14-apple-simulator.zip
-            device_output: CloudStorage-Mobile-Manager-0.9.14-unsigned.ipa
+            output: CloudStorage-Mobile-Manager-${{ needs.validate.outputs.version }}-apple-simulator.zip
+            device_output: CloudStorage-Mobile-Manager-${{ needs.validate.outputs.version }}-unsigned.ipa
             screenshot_screen: server
     env:
       EXPO_PUBLIC_APP_VARIANT: ${{ matrix.variant }}
@@ -262,12 +281,12 @@ jobs:
             xcrun simctl install "$DEVICE_ID" "$APP_PATH"
             xcrun simctl launch "$DEVICE_ID" "$MOBILE_BUNDLE"
             sleep 8
-            xcrun simctl io "$DEVICE_ID" screenshot "screenshots/CloudStorage-Mobile-$MOBILE_VARIANT-0.9.14-$FAMILY.png"
+            xcrun simctl io "$DEVICE_ID" screenshot "screenshots/CloudStorage-Mobile-$MOBILE_VARIANT-${{ needs.validate.outputs.version }}-$FAMILY.png"
             xcrun simctl shutdown "$DEVICE_ID" || true
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-apple-simulator
+          name: CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-apple-simulator
           path: |
             mobile/release/*.zip
             mobile/release/*.ipa

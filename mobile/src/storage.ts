@@ -1,6 +1,8 @@
 import { File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 
+import { CLOUD_ORIGIN } from './deployment';
+
 import type { PersistedState, PhotoBackupSettings } from './types';
 import { mergeTransferRecords, registerTransferRecords } from './transferLease';
 
@@ -36,6 +38,11 @@ export function loadState(): PersistedState {
       return emptyState;
     }
     const parsed = JSON.parse(STATE_FILE.textSync()) as Partial<PersistedState>;
+    if (parsed.connection && parsed.connection.serverUrl !== CLOUD_ORIGIN) {
+      const backup = new File(Paths.document, 'cloud-storage-previous-profile.json');
+      if (!backup.exists) { backup.create(); backup.write(STATE_FILE.textSync()); }
+      return emptyState;
+    }
     const state: PersistedState = {
       connection: parsed.connection ?? null,
       transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],

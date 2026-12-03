@@ -244,9 +244,9 @@ function MainApp() {
 
   const connected = async (profile: ConnectionProfile, result: PairingResult) => {
     await saveDeviceToken(result.device_token);
-    await saveRemoteSession('');
+    await saveRemoteSession(result.remote_session_token ?? '');
     setDeviceToken(result.device_token);
-    setRemoteSession('');
+    setRemoteSession(result.remote_session_token ?? '');
     setConnection(profile);
     connectionRef.current = profile;
     saveState({ connection: profile, transfers: transferRef.current, photoBackup: photoBackupRef.current });
@@ -740,7 +740,7 @@ function MainApp() {
   }
 
   if (stage === 'login') {
-    return <><StatusBar style="light" /><LoginScreen onConnected={connected} initialServerUrl={connection?.serverUrl ?? ''} /></>;
+    return <><StatusBar style="light" /><LoginScreen onConnected={connected} /></>;
   }
 
   if (!connection) return null;

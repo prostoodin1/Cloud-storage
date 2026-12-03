@@ -9,11 +9,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from cloud_storage.deployment import CLOUD_ORIGIN
+
 
 @dataclass(slots=True)
 class ClientProfile:
     profile_id: str = "default"
-    server_url: str = "http://127.0.0.1:8765"
+    server_url: str = CLOUD_ORIGIN
     server_name: str = "Домашнее облако"
     certificate_fingerprint: str = ""
     device_id: str = ""

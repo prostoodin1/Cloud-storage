@@ -109,7 +109,7 @@ class CredentialService:
         ttl_seconds: int = 24 * 60 * 60,
     ) -> tuple[str, int]:
         now = int(time.time())
-        expires_at = now + max(300, min(ttl_seconds, 7 * 24 * 60 * 60))
+        expires_at = now + max(300, min(ttl_seconds, 30 * 24 * 60 * 60))
         payload = urlsafe_b64encode(
             json.dumps(
                 {

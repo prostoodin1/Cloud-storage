@@ -1,6 +1,6 @@
 #define AppName "Cloud Storage Server"
-#define AppVersion "0.10.8b11"
-#define AppFileVersion "0.10.8.11"
+#define AppVersion "0.10.8b12"
+#define AppFileVersion "0.10.8.12"
 #define AppPublisher "Cloud Storage"
 #ifndef BuildRoot
   #define BuildRoot GetEnv("CLOUD_STORAGE_BUILD_DIST")

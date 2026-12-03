@@ -143,6 +143,7 @@ class RedeemInvitationRequest(BaseModel):
 
 
 class DeviceLoginRequest(BaseModel):
+    remember: bool = False
     username: str = Field(min_length=3, max_length=32)
     password: SecretStr
     device_name: str = Field(min_length=1, max_length=100)
@@ -2738,7 +2739,14 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             platform=body.platform,
             remote_address=remote_address,
         )
+        session, expires_at = runtime.repository.credentials.issue_remote_session(
+            result.device.user_id, result.device.id,
+            password_version=runtime.repository.user_password_version(result.device.user_id),
+            ttl_seconds=30 * 24 * 60 * 60 if body.remember else 24 * 60 * 60,
+        )
         return {
+            "remote_session_token": session,
+            "remote_session_expires_at": expires_at,
             "device": asdict(result.device),
             "device_token": result.device_token,
             "message": "Ожидается подтверждение администратора",

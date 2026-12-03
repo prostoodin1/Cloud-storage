@@ -124,6 +124,7 @@ class ClientApi:
                 "password": password,
                 "device_name": device_name,
                 "platform": platform,
+                "remember": True,
             },
             timeout=10.0,
         )

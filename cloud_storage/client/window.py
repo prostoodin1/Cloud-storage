@@ -65,6 +65,7 @@ from cloud_storage.client.settings import (
     validate_server_url,
 )
 from cloud_storage.client.transfers import TransferRecord, TransferStore
+from cloud_storage.deployment import CLOUD_ORIGIN
 from cloud_storage.google_oauth import authorize_google_identity
 from cloud_storage.help.knowledge import KnowledgeBase
 from cloud_storage.help.page import HelpPage
@@ -286,8 +287,7 @@ class ClientWindow(QMainWindow):
         layout.addWidget(
             make_header(
                 "Подключиться",
-                "Введите динамический код из Server Manager. Адрес и защита сервера "
-                "настроятся автоматически.",
+                "Войдите в свой аккаунт. Облако настроено автоматически, вход сохраняется на компьютере.",
             )
         )
 
@@ -297,8 +297,7 @@ class ClientWindow(QMainWindow):
         self.connection_title = QLabel("Клиент не подключён")
         self.connection_title.setStyleSheet("font-weight: 700; font-size: 18px;")
         self.connection_detail = QLabel(
-            "Получите действующий пяти-минутный код CS3 у администратора и вставьте его ниже. "
-            "Коды и файлы входа старых версий тоже распознаются автоматически."
+            "Введите логин и пароль своего аккаунта. При следующем запуске клиент восстановит подключение."
         )
         self.connection_detail.setWordWrap(True)
         self.connection_detail.setProperty("muted", True)
@@ -357,8 +356,6 @@ class ClientWindow(QMainWindow):
         self.username = QLineEdit()
         self.username.setPlaceholderText("Логин, созданный администратором")
         login_form.addRow("Логин", self.username)
-        login_form.addRow("Сохранённый сервер", profile_row)
-        login_form.addRow("Активные подключения", self.connections_summary)
         self.connection_modes.addWidget(login_page)
 
         link_page = QWidget()
@@ -399,11 +396,11 @@ class ClientWindow(QMainWindow):
         self.password_label = QLabel("Пароль")
         common_form.addRow(self.password_label, self.password)
         common_form.addRow("Название устройства", self.device_name)
-        common_form.setRowVisible(self.password, False)
         common_form.setRowVisible(self.device_name, False)
         card_layout.addLayout(common_form)
         enrollment_controls = QHBoxLayout()
-        self.account_login_button = QPushButton("Войти по логину")
+        self.account_login_button = QPushButton("Войти")
+        self.account_login_button.setProperty("primary", True)
         self.account_login_button.clicked.connect(self.login_new_device)
         self.google_login_button = QPushButton("Войти через Google")
         self.google_login_button.clicked.connect(self.login_google_device)
@@ -421,7 +418,7 @@ class ClientWindow(QMainWindow):
         self.import_access_button.setVisible(False)
         enrollment_controls.addStretch()
         card_layout.addLayout(enrollment_controls)
-        self._set_connection_mode(1)
+        self._set_connection_mode(0)
         controls = QHBoxLayout()
         self.status_button = QPushButton("Проверить подтверждение")
         self.status_button.clicked.connect(self.refresh_connection)
@@ -516,11 +513,10 @@ class ClientWindow(QMainWindow):
             button.style().unpolish(button)
             button.style().polish(button)
         if hasattr(self, "account_login_button"):
-            self.account_login_button.setVisible(False)
-            self.connect_button.setVisible(True)
-            self.connect_button.setText("Подключиться")
-            self.password_label.setVisible(False)
-            self.password.setVisible(False)
+            self.account_login_button.setVisible(safe_index == 0)
+            self.connect_button.setVisible(safe_index != 0)
+            self.password_label.setVisible(safe_index == 0)
+            self.password.setVisible(safe_index == 0)
 
     def connect_selected_invitation(self) -> None:
         if self.connection_modes.currentIndex() == 2:
@@ -1076,7 +1072,9 @@ class ClientWindow(QMainWindow):
                 "Нужны логин, пароль и название устройства.",
             )
             return
-        server_url = validate_server_url(self.server_url.text())
+        server_url = CLOUD_ORIGIN
+        self.server_url.setText(server_url)
+        self.fingerprint.clear()
         self.account_login_button.setEnabled(False)
         self.connection_detail.setText(
             "Проверяем логин и отправляем запрос на подтверждение устройства…"
@@ -1085,10 +1083,6 @@ class ClientWindow(QMainWindow):
 
         def login() -> dict[str, Any]:
             candidates: list[tuple[str, str]] = [(server_url, self.fingerprint.text().strip())]
-            try:
-                candidates.extend((item.url, item.fingerprint) for item in discover_servers())
-            except OSError:
-                pass
             for candidate, candidate_fingerprint in dict.fromkeys(candidates):
                 candidate_api = ClientApi(
                     candidate,
@@ -1101,6 +1095,16 @@ class ClientWindow(QMainWindow):
                 result = candidate_api.login_new_device(
                     username, password, device_name, platform.system()
                 )
+                if not result.get("remote_session_token"):
+                    legacy_api = ClientApi(candidate, token=result["device_token"],
+                                           certificate_fingerprint=candidate_fingerprint)
+                    try:
+                        session = legacy_api.create_remote_session(username, password)
+                        result["remote_session_token"] = session["session_token"]
+                    except (ClientApiError, ClientConnectionError):
+                        pass  # Keep the device even if session creation needs a retry.
+                    finally:
+                        legacy_api.close()
                 return {
                     "health": health,
                     "pairing": result,
@@ -1109,8 +1113,7 @@ class ClientWindow(QMainWindow):
                     "fingerprint": candidate_fingerprint,
                 }
             raise ClientConnectionError(
-                "Сервер не найден. В локальной сети он определяется автоматически; "
-                "для первого входа через интернет используйте одноразовую ссылку или QR."
+                "Наш сервер сейчас недоступен. Проверьте подключение к интернету и повторите вход."
             )
 
         self._start_task(
@@ -1124,10 +1127,16 @@ class ClientWindow(QMainWindow):
         if payload.get("profile_id") != self.profile.profile_id:
             return
         pairing = payload.get("pairing", {})
+        remembered_session = str(pairing.get("remote_session_token") or "")
         device = pairing.get("device", {})
         token = pairing.get("device_token", "")
         try:
             self.vault.store(token)
+            if remembered_session:
+                self.session_vault.store(remembered_session)
+            else:
+                self.session_vault.clear()
+            self.remote_session = remembered_session or None
         except (OSError, ValueError) as exc:
             self.connect_button.setEnabled(True)
             self.account_login_button.setEnabled(True)

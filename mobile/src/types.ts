@@ -35,6 +35,8 @@ export interface DeviceRecord {
 }
 
 export interface PairingResult {
+  remote_session_token?: string;
+  remote_session_expires_at?: number;
   device: DeviceRecord;
   device_token: string;
   message: string;

@@ -4,12 +4,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const ts = require('typescript');
-const dynamicCode = require('./fixtures/dynamic-code.json').code;
+const deployment = { CLOUD_ORIGIN: 'https://cloud-storage.prosto-v-odin1.workers.dev' };
 
 // Render the real screen's event handlers with deterministic hook state. Native
 // widgets are represented as nodes; networking is observed rather than mocked
 // by copying the login decision into the test.
-function screenHarness() {
+function screenHarness({ legacy = false } = {}) {
   const states = [];
   let cursor = 0;
   const requests = [];
@@ -44,7 +44,11 @@ function screenHarness() {
     async loginNewDevice(username, password) {
       requests.push(['login', this.serverUrl, username, password]);
       timeline.push('login');
-      return { device: { id: 'test-device', user_id: 'existing-account', username, name: 'QA phone', status: 'pending' } };
+      return { device_token: 'csd_test', remote_session_token: legacy ? undefined : 'css_remembered', device: { id: 'test-device', user_id: 'existing-account', username, name: 'QA phone', status: 'pending' } };
+    }
+    async createRemoteSession(username, password) {
+      requests.push(['session', this.serverUrl, username, password]);
+      return { session_token: 'css_legacy', expires_at: 123 };
     }
     async redeemInvitation() { throw new Error('Phone must never redeem a registration code'); }
   }
@@ -57,6 +61,7 @@ function screenHarness() {
     'expo-document-picker': {},
     'expo-file-system': {},
     '../api': { CloudApi },
+    '../deployment': deployment,
     '../invitations': invitations,
     '../documents': { trustCloudCertificate: async (address, fingerprint) => {
       if (fingerprint) { pins.push([address, fingerprint]); timeline.push('pin'); }
@@ -82,65 +87,37 @@ function screenHarness() {
     return found.props;
   }
   render();
-  return { render, find, requests, connected, pins, timeline };
+  return { render, find, requests, connected, pins, timeline, nodes: () => nodes };
 }
 
-test('CS3 paste selects cloud then requires existing-account password before any request', async () => {
+test('login screen exposes only account fields, not cloud address, codes or registration', () => {
   const ui = screenHarness();
-  ui.find('title', 'Код или ссылка').onPress();
-  ui.render();
-  ui.find('label', 'Код или ссылка из Server Manager').onChangeText(dynamicCode);
-  ui.render();
-  await ui.find('title', 'Продолжить').onPress();
-  ui.render();
-  assert.equal(ui.find('label', 'Адрес облака').value, 'https://cloud.example');
+  const labels = ui.nodes().filter(n => n.type === 'Field').map(n => n.props.label);
+  assert.deepEqual(labels, ['Логин', 'Пароль']);
+  assert.equal(ui.nodes().some(n => /Адрес|QR|Код|Создать/.test(n.props.title ?? '')), false);
+});
+test('credentials are required before networking, then sent only to our fixed cloud', async () => {
+  const ui = screenHarness();
+  await ui.find('title', 'Войти').onPress(); ui.render();
   assert.deepEqual(ui.requests, []);
-  await ui.find('title', 'Войти').onPress();
+  ui.find('label', 'Логин').onChangeText('existing'); ui.render();
+  await ui.find('title', 'Войти').onPress(); ui.render();
   assert.deepEqual(ui.requests, []);
-  ui.find('label', 'Логин').onChangeText('existing');
-  ui.render();
-  await ui.find('title', 'Войти').onPress();
-  assert.deepEqual(ui.requests, []);
-  ui.find('label', 'Пароль').onChangeText('test-password');
-  ui.render();
-  await ui.find('title', 'Войти').onPress();
+  ui.find('label', 'Пароль').onChangeText('test-password'); ui.render();
+  await ui.find('title', 'Войти').onPress(); ui.render();
   assert.deepEqual(ui.requests, [
-    ['health', 'https://cloud.example'], ['login', 'https://cloud.example', 'existing', 'test-password'],
+    ['health', deployment.CLOUD_ORIGIN], ['login', deployment.CLOUD_ORIGIN, 'existing', 'test-password'],
   ]);
   assert.equal(ui.connected.length, 1);
+  assert.equal(ui.connected[0][0].serverUrl, deployment.CLOUD_ORIGIN);
+  assert.equal(ui.find('label', 'Пароль').value, '');
 });
 
-test('LAN code configures its exact fingerprint before credentials are sent', async () => {
-  const payload = JSON.parse(Buffer.from(dynamicCode.split('.')[1], 'base64url').toString());
-  payload.s = 'https://192.168.1.2:8765';
-  payload.f = 'ab'.repeat(32);
-  const code = `CS3.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${'a'.repeat(43)}`;
-  const ui = screenHarness();
-  ui.find('title', 'Код или ссылка').onPress(); ui.render();
-  ui.find('label', 'Код или ссылка из Server Manager').onChangeText(code); ui.render();
-  await ui.find('title', 'Продолжить').onPress(); ui.render();
-  assert.deepEqual(ui.pins, []);
+test('older server session is obtained with the same entered credentials, without a second prompt', async () => {
+  const ui = screenHarness({ legacy: true });
   ui.find('label', 'Логин').onChangeText('existing');
   ui.find('label', 'Пароль').onChangeText('test-password'); ui.render();
   await ui.find('title', 'Войти').onPress();
-  assert.deepEqual(ui.pins, [['https://192.168.1.2:8765', 'ab'.repeat(32)]]);
-  assert.deepEqual(ui.timeline, ['pin', 'health', 'login']);
-});
-
-test('QR opens account login and editing address discards previous fallbacks', async () => {
-  const ui = screenHarness();
-  ui.find('title', 'QR-code').onPress();
-  ui.render();
-  // The actual scanner callback is the event under test.
-  const scanner = ui.find('facing', 'back');
-  scanner.onBarcodeScanned({ data: dynamicCode });
-  ui.render();
-  ui.find('label', 'Адрес облака').onChangeText('https://new.example');
-  ui.find('label', 'Логин').onChangeText('existing');
-  ui.find('label', 'Пароль').onChangeText('test-password');
-  ui.render();
-  await ui.find('title', 'Войти').onPress();
-  assert.deepEqual(ui.requests, [
-    ['health', 'https://new.example'], ['login', 'https://new.example', 'existing', 'test-password'],
-  ]);
+  assert.equal(ui.connected[0][1].remote_session_token, 'css_legacy');
+  assert.equal(ui.requests.filter(r => r[0] === 'session').length, 1);
 });

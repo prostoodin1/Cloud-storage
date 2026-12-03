@@ -137,6 +137,7 @@ export class CloudApi {
           password,
           device_name: deviceName,
           platform,
+          remember: true,
         }),
       },
       false,

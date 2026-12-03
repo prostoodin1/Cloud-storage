@@ -178,7 +178,10 @@ def test_desktop_client_window_smoke(tmp_path) -> None:
     assert window.help_page.article_list.count() > 0
     assert window.discover_button.text() == "Найти в сети"
     assert window.remote_login_button.text() == "Войти через интернет"
-    assert window.account_login_button.text() == "Войти по логину"
+    assert window.account_login_button.text() == "Войти"
+    assert window.connection_modes.currentIndex() == 0
+    assert window.server_url.isHidden()
+    assert not window.password.isHidden()
     assert window.server_selector.count() == 1
     assert window.nav_actions[1].isEnabled() is False
     assert not window.nav_actions[3].isVisible()
@@ -189,6 +192,45 @@ def test_desktop_client_window_smoke(tmp_path) -> None:
     assert window.server_selector.count() == 2
     assert window.profile.profile_id != "default"
     window.close()
+
+
+def test_account_login_uses_own_cloud_and_remembers_legacy_server_session(tmp_path, monkeypatch):
+    from cloud_storage.deployment import CLOUD_ORIGIN
+
+    app = QApplication.instance() or QApplication([])
+    calls = []
+
+    class LegacyApi:
+        def __init__(self, url, **kwargs):
+            assert url == CLOUD_ORIGIN
+
+        def health(self):
+            return {"server_name": "QA"}
+
+        def login_new_device(self, username, password, *args):
+            calls.append((username, password))
+            return {"device_token": "csd_test", "device": {"status": "pending"}}
+
+        def create_remote_session(self, username, password):
+            assert (username, password) == calls[0]
+            return {"session_token": "css_legacy_test"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("cloud_storage.client.window.ClientApi", LegacyApi)
+    window = ClientWindow(ClientSettingsStore(tmp_path), smoke_test=True)
+    window.username.setText("existing")
+    window.password.setText("synthetic-password")
+    window.server_url.setText("https://must-not-receive-password.example")
+    results = []
+    window._start_task = lambda function, *args, **kwargs: results.append(function())
+    window.login_new_device()
+    assert results[0]["server_url"] == CLOUD_ORIGIN
+    assert results[0]["pairing"]["remote_session_token"] == "css_legacy_test"
+    assert len(calls) == 1
+    window.close()
+    app.processEvents()
 
 
 def test_client_recovers_changed_lan_address_by_pinned_server_identity(

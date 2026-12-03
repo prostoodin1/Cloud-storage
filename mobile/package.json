@@ -9,6 +9,7 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
     "test:transfers": "node --test scripts/test-transfer-protocol.cjs",
+    "test:invitations": "node --test scripts/test-invitations.cjs",
     "doctor": "expo-doctor",
     "prebuild": "expo prebuild"
   },

@@ -1,0 +1,40 @@
+package com.cloudstorage.mobile.documents;
+
+import android.content.Context;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import com.facebook.react.ReactPackage;
+import com.facebook.react.bridge.*;
+import com.facebook.react.uimanager.ViewManager;
+import java.util.Collections;
+import java.util.List;
+
+public class CloudDocumentsPackage implements ReactPackage {
+    public List<NativeModule> createNativeModules(ReactApplicationContext context) {
+        return Collections.singletonList(new SessionModule(context));
+    }
+    public List<ViewManager> createViewManagers(ReactApplicationContext context) {
+        return Collections.emptyList();
+    }
+    static class SessionModule extends ReactContextBaseJavaModule {
+        SessionModule(ReactApplicationContext context) { super(context); }
+        public String getName() { return "CloudDocuments"; }
+        @ReactMethod
+        public void setSession(String json, Promise promise) {
+            try {
+                CloudSession.save(getReactApplicationContext(), json);
+                getReactApplicationContext().getContentResolver().notifyChange(
+                    DocumentsContract.buildRootsUri(getReactApplicationContext().getPackageName() + ".documents"), null);
+                if (!CloudWriteQueue.isFlushing()
+                    && CloudWriteQueue.status(getReactApplicationContext(), false).optInt("pending") > 0)
+                    CloudWriteQueue.schedule(getReactApplicationContext());
+                promise.resolve(null);
+            } catch (Exception error) { promise.reject("DOCUMENT_SESSION", "Не удалось подключить облако к проводнику", error); }
+        }
+        @ReactMethod
+        public void writeStatus(boolean recover, Promise promise) {
+            try { promise.resolve(CloudWriteQueue.status(getReactApplicationContext(), recover).toString()); }
+            catch (Exception error) { promise.reject("DOCUMENT_WRITES", "Не удалось проверить сохранённые файлы", error); }
+        }
+    }
+}

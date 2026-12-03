@@ -1,4 +1,6 @@
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { documentsStatus, type DocumentsStatus } from '../documents';
 
 import { Button, Card, Field, Notice, Screen, Title } from '../components/Ui';
 import { colors, spacing } from '../theme';
@@ -57,6 +59,22 @@ export function SettingsScreen({
   onLockInternet: () => void;
   onForget: () => void;
 }) {
+  const [documents, setDocuments] = useState<DocumentsStatus>({ pending: 0, interrupted: 0, error: '' });
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { void documentsStatus().then(value => { if (active) setDocuments(value); }).catch(() => {}); };
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  const retryDocuments = () => {
+    const retry = () => { void documentsStatus(true).then(setDocuments).catch(() => {}); };
+    if (documents.interrupted > 0) {
+      Alert.alert('Отправить прерванные записи?',
+        'Приложение, которое сохраняло файл, завершилось до закрытия записи. Локальные копии сохранены, но могут быть неполными. Отправить их в облако?',
+        [{ text: 'Отмена', style: 'cancel' }, { text: 'Отправить копии', onPress: retry }]);
+    } else retry();
+  };
   return (
     <Screen>
       <Title subtitle="Подключение, фотокопирование и безопасность">Настройки</Title>
@@ -70,6 +88,22 @@ export function SettingsScreen({
         <Text style={styles.value}>{profile.deviceName}</Text>
         <Text style={styles.trusted}>● Подтверждено администратором</Text>
       </Card>
+
+      {Platform.OS === 'android' ? (
+        <Card>
+          <Text style={styles.section}>Облако в проводнике</Text>
+          <Text style={styles.muted}>
+            Выберите Cloud Storage в системном приложении «Файлы». Сохранённый файл отправится
+            после закрытия записи. До подтверждения сервером копия остаётся на телефоне.
+          </Text>
+          <Text style={styles.value}>
+            {documents.pending > 0 ? `Ожидают отправки: ${documents.pending}` : 'Нет ожидающих отправок'}
+          </Text>
+          {documents.interrupted > 0 ? <Notice tone="red">Прерванных записей: {documents.interrupted}. Локальные копии сохранены.</Notice> : null}
+          {documents.error ? <Notice tone="red">{documents.error}</Notice> : null}
+          {documents.pending > 0 || documents.interrupted > 0 ? <Button title="Повторить отправку" onPress={retryDocuments} secondary /> : null}
+        </Card>
+      ) : null}
 
       <Card>
         <Text style={styles.section}>Фото с телефона</Text>

@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.cloudstorage.qa">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+  <application android:label="Cloud Storage native QA" />
+  <instrumentation android:name="com.cloudstorage.qa.NativeDocumentsTest" android:targetPackage="com.cloudstorage.mobile" android:label="Cloud documents tests" />
+  <instrumentation android:name="com.cloudstorage.qa.NativeWriteTest" android:targetPackage="com.cloudstorage.mobile" android:label="Cloud write tests" />
+</manifest>

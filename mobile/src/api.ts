@@ -181,6 +181,10 @@ export class CloudApi {
     return this.request('/v1/spaces');
   }
 
+  account(): Promise<{ id: string; username: string }> {
+    return this.request('/v1/account');
+  }
+
   listEntries(spaceId: string, directory: string): Promise<FileEntry[]> {
     return this.request(
       `/v1/spaces/${encodeURIComponent(spaceId)}/entries?directory=${encodeURIComponent(directory)}`,

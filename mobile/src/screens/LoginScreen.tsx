@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import * as Device from 'expo-device';
 import * as DocumentPicker from 'expo-document-picker';
@@ -62,6 +62,27 @@ export function LoginScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const platformName = useMemo(() => (Platform.OS === 'ios' ? 'iOS' : 'Android'), []);
+
+  useEffect(() => {
+    let active = true;
+    const receive = (url: string | null) => {
+      if (!active || !url?.toLocaleLowerCase().startsWith('cloudstorage://pair?')) return;
+      try {
+        const invitation = parseInvitation(url);
+        setServerUrl(invitation.serverUrl);
+        setCode(invitation.code);
+        setUsername(invitation.username);
+        setLink(url);
+        setMode('link');
+        setError('');
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'Приглашение не распознано.');
+      }
+    };
+    const listener = Linking.addEventListener('url', ({ url }) => receive(url));
+    void Linking.getInitialURL().then(receive).catch(() => {});
+    return () => { active = false; listener.remove(); };
+  }, []);
 
   const importAccessFile = async () => {
     setError('');
@@ -154,12 +175,12 @@ export function LoginScreen({
       setError('Введите логин, созданный администратором.');
       return;
     }
-    if (mode === 'account' && password.length < 10) {
-      setError('Введите пароль минимум из 10 символов.');
+    if (mode === 'account' && !password) {
+      setError('Введите пароль аккаунта.');
       return;
     }
     if (mode === 'account' && !targetServer) {
-      setError('Сервер ещё не сохранён. Для первого входа используйте ссылку или QR.');
+      setError('Введите адрес облака, который выдал владелец сервера.');
       return;
     }
     if (mode !== 'account' && targetCode.replace(/[-\s]/g, '').length !== 8) {
@@ -203,6 +224,7 @@ export function LoginScreen({
       await onConnected(
         {
           serverUrl: api.serverUrl,
+          userId: result.device.user_id,
           serverName: health.server_name ?? 'Домашнее облако',
           username: result.device.username,
           deviceId: result.device.id,
@@ -222,8 +244,8 @@ export function LoginScreen({
   return (
     <Screen>
       <Brand />
-      <Title subtitle="Один аккаунт работает на компьютерах Android и iPhone. Новый телефон появится в Server Manager и будет ждать подтверждения.">
-        Подключить телефон
+      <Title subtitle="Войдите в аккаунт, который создал владелец сервера. Регистрация в приложении закрыта.">
+        Войти в облако
       </Title>
       <View style={styles.switcher}>
         <ModeButton active={mode === 'account'} title="Логин и пароль" onPress={() => setMode('account')} />
@@ -234,10 +256,16 @@ export function LoginScreen({
         {mode === 'account' ? (
           <>
             <Notice tone="blue">
-              {serverUrl
-                ? 'Сохранённый сервер найден. Введите только логин и пароль.'
-                : 'Для первого входа добавьте сервер одноразовой ссылкой или QR. После этого достаточно логина и пароля.'}
+              Адрес облака и данные входа выдаёт владелец сервера.
             </Notice>
+            <Field
+              label="Адрес облака"
+              value={serverUrl}
+              onChangeText={setServerUrl}
+              placeholder="https://cloud.example.com"
+              keyboardType="url"
+              autoCorrect={false}
+            />
             <Field
               label="Логин"
               value={username}
@@ -278,7 +306,7 @@ export function LoginScreen({
             label="Пароль"
             value={password}
             onChangeText={setPassword}
-            placeholder="Минимум 10 символов"
+            placeholder="Пароль аккаунта"
             secureTextEntry
             textContentType="password"
           />

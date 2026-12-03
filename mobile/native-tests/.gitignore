@@ -1,0 +1,9 @@
+/data/
+/credentials.json
+/faults.json
+/classes/
+/dex/
+/out/
+/*.apk
+/*.log
+__pycache__/

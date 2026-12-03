@@ -1,3 +1,4 @@
+nodeLinker: hoisted
 minimumReleaseAgeExclude:
   - '@expo/cli@57.0.12 || 57.0.14 || 57.0.15'
   - '@expo/router-server@57.0.5 || 57.0.6'

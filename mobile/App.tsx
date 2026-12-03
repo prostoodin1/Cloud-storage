@@ -6,6 +6,7 @@ import * as Sharing from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 
 import { ApiError, CloudApi } from './src/api';
+import { connectDocuments } from './src/documents';
 import { ensureBackgroundTransfersRegistered } from './src/background';
 import { queuePhotoBackupBatch } from './src/photoBackup';
 import { PreviewApp } from './src/PreviewApp';
@@ -76,6 +77,12 @@ function MainApp() {
   const [connection, setConnection] = useState<ConnectionProfile | null>(persisted.connection);
   const [deviceToken, setDeviceToken] = useState('');
   const [remoteSession, setRemoteSession] = useState('');
+  useEffect(() => {
+    if (stage === 'boot') return;
+    void connectDocuments(connection, deviceToken, remoteSession).catch(() => {
+      setConnectionError('Не удалось подключить облако к системному проводнику.');
+    });
+  }, [stage, connection, deviceToken, remoteSession]);
   const [transfers, setTransfers] = useState<TransferRecord[]>(persisted.transfers);
   const [photoBackup, setPhotoBackup] = useState<PhotoBackupSettings>(persisted.photoBackup);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -134,6 +141,14 @@ function MainApp() {
   const enterMain = useCallback(async (candidate: CloudApi) => {
     try {
       const availableSpaces = await candidate.listSpaces();
+      const account = await candidate.account();
+      const current = connectionRef.current;
+      if (current && current.serverUrl === candidate.serverUrl && current.userId !== account.id) {
+        const updated = { ...current, userId: account.id };
+        connectionRef.current = updated;
+        setConnection(updated);
+        saveState({ connection: updated, transfers: transferRef.current, photoBackup: photoBackupRef.current });
+      }
       setSpaces(availableSpaces);
       setSelectedSpaceId((current) =>
         availableSpaces.some((space) => space.id === current)

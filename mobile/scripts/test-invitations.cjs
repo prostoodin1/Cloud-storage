@@ -10,6 +10,30 @@ const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/inv
 const exportsObject = {};
 vm.runInNewContext(code, { exports: exportsObject, URL });
 const { parseInvitation } = exportsObject;
+const dynamicCode = require('./fixtures/dynamic-code.json').code;
+
+test('real Python CS3 fixture fills address without modifying signed code', () => {
+  const result = parseInvitation(` ${dynamicCode} `);
+  assert.equal(result.code, dynamicCode);
+  assert.equal(result.serverUrl, 'https://cloud.example');
+  assert.equal(result.serverUrls.join(','), 'https://cloud.example,https://backup.example');
+  assert.equal(result.username, '');
+});
+
+test('damaged and oversized CS3 payloads cannot select a server', () => {
+  const encode = payload => `CS3.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.${'a'.repeat(43)}`;
+  const original = JSON.parse(Buffer.from(dynamicCode.split('.')[1], 'base64url').toString());
+  for (const value of [
+    'CS3.A.a', `CS3.${'A'.repeat(4097)}.${'a'.repeat(43)}`,
+    encode(null), encode([]), encode({ ...original, v: 4 }),
+    encode({ ...original, exp: '2000000000' }),
+    encode({ ...original, s: 'https://user:password@cloud.example' }),
+    encode({ ...original, s: 'file:///private' }),
+    encode({ ...original, a: ['javascript:alert(1)'] }),
+    encode({ ...original, a: Array(9).fill('https://cloud.example') }),
+    encode({ ...original, unexpected: true }),
+  ]) assert.throws(() => parseInvitation(value));
+});
 
 test('invitation fills account and cloud address without a password', () => {
   const result = parseInvitation(' cloudstorage://pair?code=abcd-1234&server=https%3A%2F%2Fcloud.example%2F&username=phoneqa ');

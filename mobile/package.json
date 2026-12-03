@@ -1,6 +1,6 @@
 {
   "name": "cloud-storage-mobile",
-  "version": "0.9.15",
+  "version": "0.9.16",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test:transfers": "node --test scripts/test-transfer-protocol.cjs",
     "test:invitations": "node --test scripts/test-invitations.cjs",
+    "test:login": "node --test scripts/test-login-flow.cjs",
     "doctor": "expo-doctor",
     "prebuild": "expo prebuild"
   },

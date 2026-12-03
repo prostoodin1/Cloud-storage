@@ -22,15 +22,16 @@ export function LoginScreen({
 }) {
   const [mode, setMode] = useState<Mode>('account');
   const [serverUrl, setServerUrl] = useState(initialServerUrl);
+  const [serverUrls, setServerUrls] = useState<string[]>([]);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
   const [link, setLink] = useState('');
   const [qrScanned, setQrScanned] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [deviceName, setDeviceName] = useState(Device.deviceName ?? 'Мой телефон');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [connectionHint, setConnectionHint] = useState('');
   const platformName = useMemo(() => (Platform.OS === 'ios' ? 'iOS' : 'Android'), []);
 
   useEffect(() => {
@@ -38,12 +39,7 @@ export function LoginScreen({
     const receive = (url: string | null) => {
       if (!active || !url?.toLocaleLowerCase().startsWith('cloudstorage://pair?')) return;
       try {
-        const invitation = parseInvitation(url);
-        setServerUrl(invitation.serverUrl);
-        setCode(invitation.code);
-        setUsername(invitation.username);
-        setLink(url);
-        setMode('link');
+        applyInvitation(url);
         setError('');
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : 'Приглашение не распознано.');
@@ -86,15 +82,11 @@ export function LoginScreen({
       if (!importedCode || !importedUsername) {
         throw new Error('В файле не хватает данных входа.');
       }
-      setServerUrl(importedServerUrl);
-      setUsername(importedUsername);
-      setCode(importedCode);
-      setLink(
+      applyInvitation(
         typeof value.login_link === 'string' && value.login_link
           ? value.login_link
           : `cloudstorage://pair?code=${encodeURIComponent(importedCode)}&server=${encodeURIComponent(importedServerUrl)}&username=${encodeURIComponent(importedUsername)}${importedAddresses.slice(1).map((address) => `&alt=${encodeURIComponent(address)}`).join('')}`,
       );
-      setMode('link');
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : 'Файл доступа не импортирован.',
@@ -105,9 +97,12 @@ export function LoginScreen({
   const applyInvitation = (value: string) => {
     const invitation = parseInvitation(value);
     setServerUrl(invitation.serverUrl);
-    setCode(invitation.code);
+    setServerUrls(invitation.serverUrls);
     if (invitation.username) setUsername(invitation.username);
     setLink(value.trim());
+    setPassword('');
+    setMode('account');
+    setConnectionHint('Облако найдено. Введите логин и пароль существующего аккаунта.');
     return invitation;
   };
 
@@ -127,34 +122,26 @@ export function LoginScreen({
       setError('Введите название телефона.');
       return;
     }
-    let targetServer = serverUrl;
-    let targetServers = serverUrl ? [serverUrl] : [];
-    let targetCode = code;
     if (mode !== 'account') {
       try {
-        const invitation = applyInvitation(link);
-        targetServer = invitation.serverUrl;
-        targetServers = invitation.serverUrls;
-        targetCode = invitation.code;
+        applyInvitation(link);
+        setError('');
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : 'Приглашение не распознано.');
-        return;
       }
+      return;
     }
-    if (mode === 'account' && username.trim().length < 3) {
+    const targetServers = serverUrls[0] === serverUrl ? serverUrls : serverUrl ? [serverUrl] : [];
+    if (username.trim().length < 3) {
       setError('Введите логин, созданный администратором.');
       return;
     }
-    if (mode === 'account' && !password) {
+    if (!password) {
       setError('Введите пароль аккаунта.');
       return;
     }
-    if (mode === 'account' && !targetServer) {
+    if (!serverUrl) {
       setError('Введите адрес облака, который выдал владелец сервера.');
-      return;
-    }
-    if (mode !== 'account' && targetCode.replace(/[-\s]/g, '').length !== 8) {
-      setError('В приглашении нет рабочего одноразового кода.');
       return;
     }
     setBusy(true);
@@ -166,19 +153,12 @@ export function LoginScreen({
         try {
           const api = new CloudApi(candidate);
           const health = await api.health();
-          const result = mode === 'account'
-            ? await api.loginNewDevice(
-                username.trim().toLocaleLowerCase(),
-                password,
-                deviceName.trim(),
-                platformName,
-              )
-            : await api.redeemInvitation(
-                targetCode.trim(),
-                '',
-                deviceName.trim(),
-                platformName,
-              );
+          const result = await api.loginNewDevice(
+            username.trim().toLocaleLowerCase(),
+            password,
+            deviceName.trim(),
+            platformName,
+          );
           connected = { api, health, result };
           break;
         } catch (reason) {
@@ -219,19 +199,23 @@ export function LoginScreen({
       </Title>
       <View style={styles.switcher}>
         <ModeButton active={mode === 'account'} title="Логин и пароль" onPress={() => setMode('account')} />
-        <ModeButton active={mode === 'link'} title="Ссылка" onPress={() => setMode('link')} />
+        <ModeButton active={mode === 'link'} title="Код или ссылка" onPress={() => setMode('link')} />
         <ModeButton active={mode === 'qr'} title="QR-code" onPress={() => setMode('qr')} />
       </View>
       <Card>
         {mode === 'account' ? (
           <>
             <Notice tone="blue">
-              Адрес облака и данные входа выдаёт владелец сервера.
+              {connectionHint || 'Сканируйте QR или вставьте код из Server Manager — адрес подставится автоматически.'}
             </Notice>
             <Field
               label="Адрес облака"
               value={serverUrl}
-              onChangeText={setServerUrl}
+              onChangeText={(value) => {
+                setServerUrl(value);
+                setServerUrls([]);
+                setConnectionHint('');
+              }}
               placeholder="https://cloud.example.com"
               keyboardType="url"
               autoCorrect={false}
@@ -246,13 +230,13 @@ export function LoginScreen({
           </>
         ) : mode === 'link' ? (
           <Field
-            label="Ссылка из Server Manager"
+            label="Код или ссылка из Server Manager"
             value={link}
             onChangeText={(value) => {
               setLink(value);
               setQrScanned(false);
             }}
-            placeholder="cloudstorage://pair?…"
+            placeholder="CS3.… или cloudstorage://pair?…"
             keyboardType="url"
             autoCorrect={false}
           />
@@ -267,7 +251,7 @@ export function LoginScreen({
             <Text style={styles.cameraHelp}>Наведите камеру на QR в Server Manager</Text>
           </View>
         ) : qrScanned ? (
-          <Notice tone="green">QR распознан. Адрес и одноразовый код готовы.</Notice>
+          <Notice tone="green">QR распознан. Войдите в существующий аккаунт.</Notice>
         ) : (
           <Button title="Разрешить камеру и сканировать QR" onPress={() => void requestCameraPermission()} />
         )}
@@ -281,7 +265,7 @@ export function LoginScreen({
             textContentType="password"
           />
         ) : (
-          <Notice tone="green">Ссылка и QR одноразовые — пароль пользователя не требуется.</Notice>
+          <Notice tone="blue">Код подставит адрес облака. Затем потребуется логин и пароль аккаунта.</Notice>
         )}
         <Field
           label="Название телефона"
@@ -303,14 +287,14 @@ export function LoginScreen({
           />
         ) : null}
         <Button
-          title={mode === 'account' ? 'Войти' : mode === 'link' ? 'Подключиться по ссылке' : 'Подключиться по QR'}
+          title={mode === 'account' ? 'Войти' : 'Продолжить'}
           onPress={connect}
           busy={busy}
           disabled={mode === 'qr' && !qrScanned}
         />
       </Card>
       <Notice tone="blue">
-        Пароль не сохраняется в приложении. Токен устройства хранится в Android Keystore или iOS Keychain. Для доступа через интернет используйте публичный HTTPS-адрес zrok.
+        Пароль не сохраняется в приложении. Токен устройства хранится в Android Keystore или iOS Keychain. Для доступа через интернет используйте публичный HTTPS-адрес облака.
       </Notice>
     </Screen>
   );

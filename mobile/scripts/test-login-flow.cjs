@@ -46,6 +46,10 @@ function screenHarness({ legacy = false, server, signupInvitation } = {}) {
       timeline.push('login');
       return { device_token: 'csd_test', remote_session_token: legacy ? undefined : 'css_remembered', device: { id: 'test-device', user_id: 'existing-account', username, name: 'QA phone', status: 'pending' } };
     }
+    async signup(username, password) {
+      requests.push(['signup', this.serverUrl, username, password]);
+      return { username, quota_bytes: 100 * 1024 ** 3, message: 'Created' };
+    }
     async registerAccount(username, password, code) {
       requests.push(['register', this.serverUrl, username, password, code]);
       return { device_token: 'csd_test', remote_session_token: 'css_new', device: { id: 'new-device', user_id: 'new-account', username, name: 'QA phone', status: 'trusted' } };
@@ -149,4 +153,19 @@ test('invited signup checks password confirmation before registering once', asyn
   await ui.find('title', 'Создать аккаунт и войти').onPress();
   assert.equal(ui.requests.filter(r => r[0] === 'register').length, 1);
   assert.equal(ui.connected[0][1].device.status, 'trusted');
+});
+
+
+test('open registration returns to login without pretending the user is signed in', async () => {
+  const server = {id: 'a'.repeat(32), networkId: 'public', name: 'Home', url: 'https://chosen.example', online: true, registration: 'open'};
+  const ui = screenHarness({server});
+  ui.find('title', 'Создать аккаунт · 100 ГБ').onPress(); ui.render();
+  ui.find('label', 'Логин').onChangeText('newuser');
+  ui.find('label', 'Пароль').onChangeText('synthetic-password');
+  ui.find('label', 'Повтор пароля').onChangeText('synthetic-password'); ui.render();
+  await ui.find('title', 'Создать аккаунт').onPress(); ui.render();
+  assert.equal(ui.requests.find(r => r[0] === 'signup')[1], server.url);
+  assert.equal(ui.connected.length, 0);
+  assert.equal(ui.find('label', 'Пароль').value, '');
+  assert.ok(ui.find('title', 'Войти'));
 });

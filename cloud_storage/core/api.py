@@ -673,6 +673,12 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             "/web/assets/share.js",
             "/web/assets/share.css",
             "/v1/auth/register",
+            "/v1/auth/signup",
+            "/v1/auth/sign-in",
+            "/v1/portal/server",
+            "/v1/public/servers",
+            "/v1/web/signup",
+            "/v1/web/account",
             "/v1/directory/networks",
             "/v1/auth/device-login",
             "/v1/auth/google-device-login",
@@ -2699,6 +2705,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             "username": user.username,
             "display_name": user.display_name,
             "role": user.role,
+            "quota_bytes": user.quota_bytes,
         }
 
     @app.patch("/v1/account", tags=["account"])
@@ -3198,4 +3205,6 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
     from cloud_storage.core.network_routes import install_network_routes
 
     install_network_routes(app, runtime, require_manager, SlidingWindowLimiter(limit=5, window_seconds=3600))
+    from cloud_storage.core.portal import install_portal_routes
+    install_portal_routes(app, runtime, require_manager, browser, SlidingWindowLimiter(limit=30, window_seconds=300))
     return app

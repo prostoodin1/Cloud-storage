@@ -49,9 +49,14 @@ from cloud_storage.client.api_client import (
     ClientConnectionError,
     TransferInterrupted,
 )
-from cloud_storage.client.directory_ui import DirectoryDialog, parse_invitation
+from cloud_storage.client.directory_ui import (
+    DirectoryDialog,
+    fetch_public_servers,
+    parse_invitation,
+)
 from cloud_storage.client.discovery import DiscoveredServer, discover_servers
 from cloud_storage.client.drive import DriveManager, wait_for_drive
+from cloud_storage.client.home import HomePage
 from cloud_storage.client.integration import (
     autostart_enabled,
     integrate_file_manager,
@@ -67,6 +72,7 @@ from cloud_storage.client.settings import (
     validate_server_url,
 )
 from cloud_storage.client.transfers import TransferRecord, TransferStore
+from cloud_storage.deployment import CLOUD_ORIGIN
 from cloud_storage.google_oauth import authorize_google_identity
 from cloud_storage.help.knowledge import KnowledgeBase
 from cloud_storage.help.page import HelpPage
@@ -176,6 +182,10 @@ class ClientWindow(QMainWindow):
         if not smoke_test:
             self._setup_tray()
         self._load_profile()
+        self.home_page.set_profiles(self.store.list_profiles())
+        self._show_page(self.home_page)
+        if not smoke_test:
+            QTimer.singleShot(0, self.refresh_public_catalog)
         self._refresh_transfer_cards()
         self._render_offline_records(self.offline_store.list())
 
@@ -260,6 +270,20 @@ class ClientWindow(QMainWindow):
             action.triggered.connect(lambda checked=False, target=page: self._show_page(target))
             self.nav_actions.append(action)
             self.stack.addWidget(page)
+        self.home_page = HomePage()
+        home_action = self.navigation.navigation_menu.addAction('Главная')
+        home_action.setCheckable(True)
+        home_action.triggered.connect(lambda: self._show_page(self.home_page))
+        self.nav_actions.append(home_action)
+        self.stack.addWidget(self.home_page)
+        self.home_page.server_selected.connect(self.select_catalog_server)
+        self.home_page.profile_selected.connect(self.open_saved_profile)
+        self.home_page.website_requested.connect(self.open_signup_website)
+        self.home_page.account_requested.connect(lambda: self._show_page(self.account_page))
+        self.home_page.files_requested.connect(lambda: self._show_page(self.files_page) if self.token else self._show_page(self.connection_page))
+        self.home_page.drive_requested.connect(self.open_drive_setup)
+        self.home_page.invitation_requested.connect(self.choose_network_server)
+        self.home_page.refresh_requested.connect(self.refresh_public_catalog)
         self.nav_actions[0].setChecked(True)
         self.navigation.set_current_section(self.nav_actions[0].text())
         # Offline sync is intentionally parked in 0.10.0; keep the internal
@@ -493,12 +517,14 @@ class ClientWindow(QMainWindow):
         self.account_username = QLineEdit()
         self.account_username.setPlaceholderText("Логин: 3–32 символа")
         self.account_current_password = QLineEdit()
-        self.account_current_password.setReadOnly(True)
-        self.account_current_password.setPlaceholderText("Сохранённый пароль появится здесь")
+        self.account_current_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.account_current_password.setPlaceholderText("Введите текущий пароль для изменения данных")
         self.account_new_password = QLineEdit()
+        self.account_new_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.account_new_password.setPlaceholderText("Введите любой новый пароль")
         self.account_new_password.setEnabled(False)
         self.account_repeat_password = QLineEdit()
+        self.account_repeat_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.account_repeat_password.setPlaceholderText("Повторите новый пароль")
         self.account_repeat_password.setEnabled(False)
         form.addRow("Логин", self.account_username)
@@ -507,7 +533,8 @@ class ClientWindow(QMainWindow):
         self.account_copy_button = QPushButton("Копировать")
         self.account_copy_button.clicked.connect(self._copy_account_credentials)
         saved_password_row.addWidget(self.account_copy_button)
-        form.addRow("Сохранённый пароль", saved_password_row)
+        self.account_copy_button.hide()
+        form.addRow("Текущий пароль", saved_password_row)
         form.addRow("Новый пароль", self.account_new_password)
         form.addRow("Повтор нового пароля", self.account_repeat_password)
         controls = QHBoxLayout()
@@ -876,8 +903,7 @@ class ClientWindow(QMainWindow):
         self.device_name.setText(self.profile.device_name or platform.node() or "Мой компьютер")
         self.username.setText(self.profile.username)
         self.account_username.setText(self.profile.username)
-        saved_account = self.account_vault.load()
-        self.account_current_password.setText(saved_account[1] if saved_account else "")
+        self.account_current_password.clear()
         self.cache_path.setText(self.profile.download_directory)
         self.cache_limit_selector.blockSignals(True)
         self.cache_limit_selector.setValue(self.profile.cache_limit_gib)
@@ -1100,6 +1126,24 @@ class ClientWindow(QMainWindow):
             lambda message: self._connection_failed_for(profile_id, message),
         )
 
+    def refresh_public_catalog(self):
+        self.home_page.status.setText('Проверяем доступные серверы…')
+        self._start_task(fetch_public_servers, self.home_page.set_servers,
+            lambda message: self.home_page.status.setText('Каталог недоступен: ' + message + '. Сохранённые аккаунты доступны слева.'))
+
+    def open_saved_profile(self, profile_id):
+        self._activate_profile(self.store.set_active(profile_id))
+        self._show_page(self.files_page if self.token else self.connection_page)
+
+    def open_signup_website(self):
+        row = self.home_page.servers.currentRow()
+        origin = self.home_page.rows[row]['url'] if row >= 0 else CLOUD_ORIGIN
+        QDesktopServices.openUrl(QUrl(origin + '/#register'))
+
+    def open_drive_setup(self):
+        self._show_page(self.account_page)
+        self.account_status.setText('Войдите, затем включите «Диск в Проводнике» и выберите букву ниже. Подключение использует ваш аккаунт.')
+
     def show_owner_guide(self):
         QMessageBox.information(self, 'Запустить свой сервер',
             '1. Установите и откройте Cloud Storage Server Manager на Windows.\n'
@@ -1112,12 +1156,15 @@ class ClientWindow(QMainWindow):
         dialog = DirectoryDialog(self.store.data_directory, self)
         if not dialog.exec() or not dialog.selected:
             return
-        server = dialog.selected
+        self.select_catalog_server(dialog.selected)
+
+    def select_catalog_server(self, server):
         profile = next((item for item in self.store.list_profiles()
                         if (item.network_id == server['network_id'] and item.server_id == server['id'])
                         or (not item.server_id and item.server_url == server['url'])), None)
         if profile is None:
             profile = self.store.add_profile()
+        profile.extra_fields['public_registration'] = server.get('registration') == 'open'
         profile.network_id = server['network_id']
         profile.server_id = server['id']
         profile.server_url = server['url']
@@ -1127,8 +1174,12 @@ class ClientWindow(QMainWindow):
         self.store.save(profile)
         self._activate_profile(profile)
         self.selected_server_label.setText('Сервер: ' + server['name'])
-        self.signup_code.setText(server['signup'])
-        if server['signup'] and not self.token:
+        self._show_page(self.files_page if self.token else self.connection_page)
+        self.home_page.set_profiles(self.store.list_profiles())
+        self.signup_toggle.setText('Создать аккаунт · 100 ГБ' if server.get('registration') == 'open' else 'Создать аккаунт по приглашению')
+        self.signup_button.setText('Создать аккаунт' if server.get('registration') == 'open' else 'Создать аккаунт по приглашению')
+        self.signup_code.setText(server.get('signup', ''))
+        if server.get('signup') and not self.token:
             self.toggle_registration(True)
 
     def toggle_registration(self, enabled=None):
@@ -1136,6 +1187,7 @@ class ClientWindow(QMainWindow):
             enabled = self.signup_code.isHidden()
         for widget in (self.signup_code, self.signup_repeat, self.signup_button):
             widget.setVisible(bool(enabled))
+        self.signup_code.setVisible(bool(enabled) and not self.profile.extra_fields.get("public_registration"))
         self.signup_toggle.setText('Скрыть создание аккаунта' if enabled else 'Нет аккаунта? Создать по приглашению')
 
     def register_new_account(self):
@@ -1146,6 +1198,30 @@ class ClientWindow(QMainWindow):
         code = self.signup_code.text().strip()
         if len(username) < 3 or len(password) < 8 or password != self.signup_repeat.text():
             QMessageBox.warning(self, 'Проверьте данные', 'Нужны логин от 3 символов и совпадающие пароли от 8 символов.')
+            return
+        if not code and self.profile.extra_fields.get('public_registration'):
+            profile_id, url = self.profile.profile_id, self.profile.server_url
+            self.signup_button.setEnabled(False)
+            def signup():
+                candidate = ClientApi(url)
+                try:
+                    return candidate.signup(username, password)
+                finally:
+                    candidate.close()
+            def created(result):
+                self.signup_button.setEnabled(True)
+                if profile_id != self.profile.profile_id:
+                    return
+                self.password.clear()
+                self.signup_repeat.clear()
+                for widget in (self.signup_code, self.signup_repeat, self.signup_button):
+                    widget.hide()
+                self.connection_detail.setText('Аккаунт создан. Введите выбранный пароль и нажмите «Войти». Лимит: 100 ГБ.')
+                self.home_page.set_profiles(self.store.list_profiles())
+            def failed(message):
+                self.signup_button.setEnabled(True)
+                self._connection_failed_for(profile_id, message)
+            self._start_task(signup, created, failed)
             return
         try:
             if code.startswith('CSJ1.'):
@@ -1307,12 +1383,13 @@ class ClientWindow(QMainWindow):
                 f"Логин: {initial_username}\nПароль: {initial_password}\n\n"
                 "Данные уже скопированы в буфер обмена. Их можно изменить во вкладке «Аккаунт».",
             )
+        elif pairing_state == 'trusted':
+            self.connection_detail.setText('Вы вошли. Загружаем личное пространство…')
+            self.home_page.set_profiles(self.store.list_profiles())
+            self.refresh_connection()
+            self._show_page(self.files_page)
         else:
-            QMessageBox.information(
-                self,
-                "Подключение выполнено",
-                "Сервер сохранён. При следующих запусках клиент подключится автоматически.",
-            )
+            self.connection_detail.setText('Вход ожидает подтверждения владельца закрытого сервера. Server Manager → Главная → Подтвердить новые устройства.')
 
     def _account_api(self) -> ClientApi:
         if not self.token or self.profile.device_status != "trusted":
@@ -1333,12 +1410,15 @@ class ClientWindow(QMainWindow):
             account = result if isinstance(result, dict) else {}
             username = str(account.get("username") or "")
             self.account_username.setText(username)
-            saved = self.account_vault.load()
-            self.account_current_password.setText(saved[1] if saved else "")
+            self.account_current_password.clear()
             self.profile.username = username
             self.store.save(self.profile)
             role = "Администратор" if account.get("role") == "admin" else "Пользователь"
-            self.account_status.setText(f"Аккаунт активен · Роль: {role}")
+            quota = account.get('quota_bytes')
+            quota_text = f" · Лимит: {quota / 1024**3:g} ГБ" if quota else ''
+            access = '\n'.join(f'{item.server_name} · @{item.username}' for item in self.store.list_profiles() if item.username and DeviceTokenVault(self.store.data_directory, item.profile_id).load())
+            self.account_status.setText(f"Аккаунт активен · Роль: {role}{quota_text}\nВаши сохранённые серверы:\n{access}")
+            self.home_page.account.setText(f'@{username}{quota_text}')
 
         def failed(message: str) -> None:
             self.account_refresh_button.setEnabled(True)
@@ -1350,7 +1430,10 @@ class ClientWindow(QMainWindow):
         username = self.account_username.text().strip().casefold()
         new_password = self.account_new_password.text()
         repeated = self.account_repeat_password.text()
-        saved = self.account_vault.load()
+        current_password = self.account_current_password.text()
+        if not current_password:
+            QMessageBox.warning(self, "Введите текущий пароль", "Для изменения логина или пароля подтвердите текущий пароль.")
+            return
         if len(username) < 3:
             QMessageBox.warning(self, "Проверьте данные", "Введите логин длиной от 3 символов.")
             return
@@ -1366,18 +1449,21 @@ class ClientWindow(QMainWindow):
         def changed(result: object) -> None:
             self.account_save_button.setEnabled(True)
             account = result if isinstance(result, dict) else {}
+            if account.get("new_remote_session"):
+                self.session_vault.store(account["new_remote_session"])
+                self.remote_session = account["new_remote_session"]
+                self.api = None
             self.profile.username = str(account.get("username") or username)
             self.username.setText(self.profile.username)
             self.store.save(self.profile)
-            password_to_store = new_password or (saved[1] if saved else "")
-            if password_to_store:
-                self.account_vault.store(self.profile.username, password_to_store)
-            self.account_current_password.setText(password_to_store)
+            self.account_vault.clear()
+            self.account_current_password.clear()
             self.account_new_password.clear()
             self.account_repeat_password.clear()
             self.account_new_password.setEnabled(False)
             self.account_repeat_password.setEnabled(False)
-            self.account_status.setText("Логин и пароль сохранены")
+            self.account_status.setText("Данные изменены. Пароль открытым не хранится.")
+            self.refresh_connection()
             QMessageBox.information(
                 self,
                 "Аккаунт обновлён",
@@ -1393,15 +1479,17 @@ class ClientWindow(QMainWindow):
             self.account_status.setText(friendly)
             QMessageBox.warning(self, "Данные не изменены", friendly)
 
-        self._start_task(
-            lambda: self._account_api().change_account_credentials(
-                username=username,
-                new_password=(new_password if self.account_new_password.isEnabled() else None),
-                current_password=(saved[1] if saved else None),
-            ),
-            changed,
-            failed,
-        )
+        def update_credentials():
+            candidate = self._account_api()
+            try:
+                account = candidate.change_account_credentials(username=username,
+                    new_password=new_password or None, current_password=current_password)
+                if new_password:
+                    account['new_remote_session'] = candidate.create_remote_session(username, new_password)['session_token']
+                return account
+            finally:
+                candidate.close()
+        self._start_task(update_credentials, changed, failed)
 
     def _begin_new_password(self) -> None:
         self.account_new_password.setEnabled(True)

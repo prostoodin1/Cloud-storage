@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -155,7 +156,7 @@ class AccountDialog(AsyncDialog):
             self.create.setText("Готово")
 
         self.perform(lambda: self.client.create_user(username=username, display_name=username,
-            quota_gib=10, role="admin" if self.first_owner else "member", password=password,
+            quota_gib=100, role="admin" if self.first_owner else "member", password=password,
             prepare_access=False), done)
 
 
@@ -165,6 +166,7 @@ class ServerStartPanel(QFrame):
     invite_requested = Signal()
     accounts_requested = Signal()
     devices_requested = Signal()
+    portal_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -191,6 +193,9 @@ class ServerStartPanel(QFrame):
         self.devices = QPushButton("Новые устройства")
         self.devices.clicked.connect(self.devices_requested)
         layout.addWidget(self.devices)
+        portal = QPushButton("Сайт, регистрация и лимит аккаунта")
+        portal.clicked.connect(self.portal_requested)
+        layout.addWidget(portal)
 
     def set_state(self, users, online, network, devices=()):
         pending = sum(item.get("status") == "pending" for item in devices)
@@ -392,3 +397,38 @@ class DevicesDialog(AsyncDialog):
     def approved(self, button):
         button.setText('✓ Разрешено')
         button.setEnabled(False)
+
+
+class PortalSettingsDialog(AsyncDialog):
+    def __init__(self, client, origin, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Сайт Cloud Storage и регистрация')
+        self.client = client
+        layout = QVBoxLayout(self)
+        layout.addWidget(note('На сайте участник выбирает сервер, регистрируется и входит. Эти же логин и пароль работают в приложении и для диска в Проводнике.'))
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        open_site = QPushButton('Открыть сайт Cloud Storage')
+        open_site.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(origin)))
+        layout.addWidget(open_site)
+        state = client.portal_settings()
+        self.registration = QCheckBox('Разрешить регистрацию новых участников')
+        self.registration.setChecked(state['registration_enabled'])
+        self.listing = QCheckBox('Показывать этот сервер в общем каталоге')
+        self.listing.setChecked(state.get('public_listing', False))
+        self.quota = QSpinBox()
+        self.quota.setRange(1, 10240)
+        self.quota.setSuffix(' ГБ')
+        self.quota.setValue(state['quota_gib'])
+        layout.addWidget(self.registration)
+        layout.addWidget(self.listing)
+        form = QFormLayout()
+        form.addRow('Лимит нового аккаунта', self.quota)
+        layout.addLayout(form)
+        layout.addWidget(note('Публикация показывает имя и адрес сервера всем. Закрытая сеть сохраняет отдельные приглашения. Квота не резервирует физическое место: перед загрузкой должны быть готовы диски.'))
+        layout.addWidget(self.error)
+        layout.addWidget(self.progress)
+        save = QPushButton('Сохранить настройки')
+        save.clicked.connect(lambda: self.perform(lambda: client.update_portal_settings(
+            self.registration.isChecked(), self.listing.isChecked(), self.quota.value()), lambda _: self.accept()))
+        layout.addWidget(save)

@@ -40,6 +40,24 @@ def fetch_servers(code):
     return result
 
 
+def fetch_public_servers():
+    result = directory_request('/v1/public/servers')
+    rows = result.get('servers')
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise ValueError('Некорректный список серверов')
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict) or not re.fullmatch(r'[a-f0-9]{32}', row.get('id', '')) or row['id'] in seen:
+            raise ValueError('Некорректный сервер')
+        row['url'] = public_origin(row['url'])
+        if not isinstance(row.get('name'), str) or len(row['name']) > 80 or not isinstance(row.get('online'), bool):
+            raise ValueError('Некорректный сервер')
+        row['network_id'] = 'public'
+        row['signup'] = ''
+        seen.add(row['id'])
+    return rows
+
+
 class DirectoryDialog(AsyncDialog):
     def __init__(self, data_directory, parent=None):
         super().__init__(parent)

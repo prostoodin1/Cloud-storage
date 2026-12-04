@@ -173,7 +173,8 @@ def test_desktop_client_window_smoke(tmp_path) -> None:
     window.reconnect_timer.stop()
     app.processEvents()
 
-    assert window.stack.count() == 7
+    assert window.stack.count() == 8
+    assert window.home_page is not None
     assert window.account_page is not None
     assert window.help_page.article_list.count() > 0
     assert window.discover_button.text() == "Найти в сети"

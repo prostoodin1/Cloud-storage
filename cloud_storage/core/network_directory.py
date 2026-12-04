@@ -73,6 +73,10 @@ class NetworkDirectory:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as connection:
             connection.executescript(SCHEMA)
+            fields = {row[1] for row in connection.execute('PRAGMA table_info(network_servers)')}
+            for name, definition in [('public_listing', 'INTEGER NOT NULL DEFAULT 0'), ('registration_open', 'INTEGER NOT NULL DEFAULT 0'), ('quota_gib', 'INTEGER NOT NULL DEFAULT 100')]:
+                if name not in fields:
+                    connection.execute(f'ALTER TABLE network_servers ADD COLUMN {name} {definition}')
 
     @contextmanager
     def connection(self):
@@ -148,11 +152,11 @@ class NetworkDirectory:
                 raise ValueError('Достигнут лимит истории серверов сети')
             if connection.execute('SELECT count(*) FROM network_servers WHERE network_id=? AND revoked=0', (network_id,)).fetchone()[0] >= 32:
                 raise ValueError('В одной сети может быть не более 32 серверов')
-            connection.execute('INSERT INTO network_servers VALUES(?,?,?,?,?,?,0)', (server_id, network_id, name, url, digest(publisher), now))
+            connection.execute('INSERT INTO network_servers(id,network_id,name,url,publisher_hash,last_seen,revoked) VALUES(?,?,?,?,?,?,0)', (server_id, network_id, name, url, digest(publisher), now))
             connection.execute('UPDATE networks SET expires=? WHERE id=?', (now + 45 * 86400, network_id))
         return {'server_id': server_id, 'network_id': network_id, 'publisher_token': publisher, 'name': name, 'url': url, 'network_name': network['name']}
 
-    def heartbeat(self, network_id: str, server_id: str, token: str, name: str, url: str) -> dict:
+    def heartbeat(self, network_id: str, server_id: str, token: str, name: str, url: str, public_listing: bool = False, registration_open: bool = False, quota_gib: int = 100) -> dict:
         name, url = display_name(name), public_origin(url)
         now = int(time.time())
         with self.connection() as connection:
@@ -160,7 +164,7 @@ class NetworkDirectory:
             row = connection.execute('SELECT * FROM network_servers WHERE id=? AND network_id=? AND revoked=0', (server_id, network_id)).fetchone()
             if row is None or not hmac.compare_digest(row['publisher_hash'], digest(token)):
                 raise PermissionError('Сервер не зарегистрирован в этой сети')
-            connection.execute('UPDATE network_servers SET name=?,url=?,last_seen=? WHERE id=?', (name, url, now, server_id))
+            connection.execute('UPDATE network_servers SET name=?,url=?,last_seen=?,public_listing=?,registration_open=?,quota_gib=? WHERE id=?', (name, url, now, int(public_listing), int(registration_open), max(1,min(quota_gib,10240)), server_id))
             connection.execute('UPDATE networks SET expires=? WHERE id=?', (now + 45 * 86400, network_id))
         return {'ok': True}
 
@@ -180,3 +184,11 @@ class NetworkDirectory:
             self._owner(connection, network_id, owner)
             connection.execute('UPDATE network_servers SET revoked=1 WHERE id=? AND network_id=?', (server_id, network_id))
         return {'ok': True}
+
+    def public_servers(self):
+        now = int(time.time())
+        with self.connection() as connection:
+            rows = connection.execute('SELECT s.id,s.name,s.url,s.last_seen,s.registration_open,s.quota_gib FROM network_servers s JOIN networks n ON n.id=s.network_id WHERE s.revoked=0 AND s.public_listing=1 AND n.expires>? ORDER BY s.name LIMIT 100', (now,)).fetchall()
+        return [{'id': row['id'], 'network_id': 'public', 'name': row['name'], 'url': row['url'],
+                 'online': row['last_seen'] >= now-180, 'registration': 'open' if row['registration_open'] else 'invitation',
+                 'quota_gib': row['quota_gib']} for row in rows]

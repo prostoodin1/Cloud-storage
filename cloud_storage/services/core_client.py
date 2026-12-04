@@ -509,6 +509,13 @@ class CoreClient:
     def cancel_mirror_job(self, job_id: str) -> dict[str, Any]:
         return self._manager_request(f"/v1/admin/mirrors/jobs/{job_id}", method="DELETE")
 
+    def portal_settings(self):
+        return self._manager_request('/v1/admin/portal')
+
+    def update_portal_settings(self, registration, listing, quota):
+        return self._manager_request('/v1/admin/portal', method='PATCH', payload={
+            'registration_enabled': registration, 'public_listing': listing, 'quota_gib': quota})
+
     def private_network(self) -> dict[str, Any]:
         return self._manager_request("/v1/admin/network")
 
@@ -516,7 +523,7 @@ class CoreClient:
         return self._manager_request("/v1/admin/network/setup", method="POST",
             payload={"name": name, "server_name": server_name, "server_invite": server_invite}, timeout=30.0)
 
-    def create_member_invitation(self, quota_gib: int = 10) -> dict[str, Any]:
+    def create_member_invitation(self, quota_gib: int = 100) -> dict[str, Any]:
         return self._manager_request("/v1/admin/network/member-invitation", method="POST",
             payload={"quota_gib": quota_gib}, timeout=10.0)
 

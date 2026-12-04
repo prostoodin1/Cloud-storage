@@ -71,7 +71,12 @@ from cloud_storage.ui.dialogs import (
 from cloud_storage.ui.launcher import ManagerLauncher
 from cloud_storage.ui.navigation import NavigationCapsule
 from cloud_storage.ui.network_share_page import NetworkSharePage
-from cloud_storage.ui.onboarding import AccountDialog, NetworkSetupDialog, DevicesDialog
+from cloud_storage.ui.onboarding import (
+    AccountDialog,
+    DevicesDialog,
+    NetworkSetupDialog,
+    PortalSettingsDialog,
+)
 from cloud_storage.ui.pages import DashboardPage, DisksPage, SettingsPage
 from cloud_storage.ui.transfer_page import TransfersPage
 from cloud_storage.ui.update_page import UpdatePage
@@ -404,6 +409,7 @@ class MainWindow(QMainWindow):
         self.dashboard_page.start_panel.invite_requested.connect(self.invite_network_member)
         self.dashboard_page.start_panel.accounts_requested.connect(self.open_accounts_page)
         self.dashboard_page.start_panel.devices_requested.connect(self.open_new_devices)
+        self.dashboard_page.start_panel.portal_requested.connect(self.open_portal_settings)
         self.dashboard_page.remind_later_requested.connect(self.hide_setup_reminder)
         self.dashboard_page.traffic_period_changed.connect(self._set_traffic_period)
         self.dashboard_page.connection_check_requested.connect(self._show_connection_check)
@@ -597,6 +603,16 @@ class MainWindow(QMainWindow):
     def open_accounts_page(self) -> None:
         self.connection_page.panel._toggle_users(True)
         self._show_page(self.connection_page)
+
+    def open_portal_settings(self):
+        if not self.core_health:
+            return
+        from cloud_storage.deployment import CLOUD_ORIGIN
+        origin = self.core_client.config.cloudflare_public_url or self.core_client.config.remote_public_url or CLOUD_ORIGIN
+        try:
+            PortalSettingsDialog(self.core_client, origin, self).exec()
+        except Exception as error:
+            QMessageBox.warning(self, 'Сайт недоступен', str(error))
 
     def open_new_devices(self):
         if not self.core_health:

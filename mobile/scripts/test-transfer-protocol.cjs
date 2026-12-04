@@ -301,3 +301,16 @@ test('SQLite lease excludes foreground/background duplication and recovers expir
   const third=foreground.claimTransfer('https://cloud.example','one');
   assert.ok(third);third.release();
 });
+
+
+test('native password login falls back only when the new endpoint is absent', async () => {
+  const calls = [];
+  const {CloudApi} = loadApi(async (url, init) => {
+    calls.push(url);
+    return new Response(JSON.stringify(url.endsWith('/sign-in') ? {detail:'not found'} : {device_token:'token'}), {status:url.endsWith('/sign-in')?404:201});
+  });
+  assert.equal((await new CloudApi('https://selected.example').loginNewDevice('member','synthetic-password','QA','Android')).device_token,'token');
+  assert.deepEqual(calls, ['https://selected.example/v1/auth/sign-in','https://selected.example/v1/auth/device-login']);
+  const denied = loadApi(async () => new Response(JSON.stringify({detail:'invalid password'}), {status:403}));
+  await assert.rejects(() => new denied.CloudApi('https://selected.example').loginNewDevice('member','wrong','QA','Android'), error => error.status === 403);
+});

@@ -129,7 +129,7 @@ export class CloudApi {
     platform: string,
   ): Promise<PairingResult> {
     return this.request<PairingResult>(
-      '/v1/auth/device-login',
+      '/v1/auth/sign-in',
       {
         method: 'POST',
         body: JSON.stringify({
@@ -141,7 +141,14 @@ export class CloudApi {
         }),
       },
       false,
-    );
+    ).catch(error => {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      return this.request<PairingResult>('/v1/auth/device-login', { method: 'POST', body: JSON.stringify({ username, password, device_name: deviceName, platform, remember: true }) }, false);
+    });
+  }
+
+  signup(username: string, password: string): Promise<{username: string; quota_bytes: number; message: string}> {
+    return this.request('/v1/auth/signup', { method: 'POST', body: JSON.stringify({username, password}) }, false);
   }
 
   registerAccount(username: string, password: string, invitation: string, deviceName: string, platform: string): Promise<PairingResult> {

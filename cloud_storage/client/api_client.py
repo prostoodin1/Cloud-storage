@@ -116,6 +116,13 @@ class ClientApi:
         device_name: str,
         platform: str,
     ) -> dict[str, Any]:
+        try:
+            return self._json_request('/v1/auth/sign-in', method='POST', payload={
+                'username': username, 'password': password, 'device_name': device_name, 'platform': platform,
+            }, timeout=12.0)
+        except ClientApiError as error:
+            if error.status_code != 404:
+                raise
         return self._json_request(
             "/v1/auth/device-login",
             method="POST",
@@ -128,6 +135,10 @@ class ClientApi:
             },
             timeout=10.0,
         )
+
+    def signup(self, username, password):
+        return self._json_request('/v1/auth/signup', method='POST',
+            payload={'username': username, 'password': password}, timeout=15.0)
 
     def register_account(self, username, password, invitation, device_name, platform):
         return self._json_request('/v1/auth/register', method='POST', payload={

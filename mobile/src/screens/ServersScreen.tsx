@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from 'react-native';
 import { Brand, Button, Card, Field, Notice, Screen, Title } from '../components/Ui';
 import {
-  listNetworkServers, loadNetworkInvitation, saveNetworkInvitation,
+  listNetworkServers, listPublicServers, loadNetworkInvitation, saveNetworkInvitation,
   type DirectoryServer, type NetworkInvitation,
 } from '../network';
 import { colors } from '../theme';
@@ -37,6 +37,7 @@ export function ServersScreen({ onSelected, onBack }: {
     let active = true;
     void loadNetworkInvitation().then(value => {
       if (active && value) { setCode(value); void refresh(value); }
+      else if (active) { void listPublicServers().then(rows => { if (active) setServers(rows); }).catch(reason => { if (active) setError(String(reason.message)); }); }
     });
     return () => { active = false; generation.current += 1; };
   }, []);
@@ -55,10 +56,15 @@ export function ServersScreen({ onSelected, onBack }: {
       <Title subtitle="Сначала выберите сервер, затем войдите или создайте аккаунт по приглашению владельца.">
         {networkName ? `Серверы · ${networkName}` : 'Добро пожаловать'}
       </Title>
+      {!invitation && servers.length ? <Card>
+        <Text style={{ color: colors.text, fontSize: 20, fontWeight: '700' }}>Доступные серверы</Text>
+        {servers.map(server => <Button key={server.id} title={`${server.name} · ${server.quota_gib ?? 100} ГБ → Войти / создать аккаунт`}
+          disabled={busy || !server.online} onPress={() => void choose(server)} />)}
+      </Card> : null}
       {!invitation ? (
         <Card>
           <Text style={{ color: colors.text, fontSize: 20, fontWeight: '700' }}>Подключиться к серверу</Text>
-          <Notice tone="blue">Попросите владельца нажать «Пригласить человека» в Server Manager и вставьте полученное приглашение. Адрес и сеть Wi-Fi знать не нужно.</Notice>
+          <Notice tone="blue">Для закрытого сервера попросите владельца нажать «Пригласить человека» в Server Manager и вставьте полученное приглашение. Адрес и сеть Wi-Fi знать не нужно.</Notice>
           <Field label="Приглашение в сеть" value={code} onChangeText={setCode}
             placeholder="CSN1.… или CSJ1.…" editable={!busy} autoCorrect={false} autoCapitalize="none" />
           <Button title="Присоединиться к сети" onPress={() => void refresh(code)} busy={busy} />
@@ -82,6 +88,10 @@ export function ServersScreen({ onSelected, onBack }: {
         </>
       )}
       {error ? <Notice tone="red">{error}</Notice> : null}
+      <Button title="Открытые серверы Cloud Storage" secondary disabled={busy} onPress={() => {
+        setInvitation(null); setNetworkName(''); setError(''); setBusy(true);
+        void listPublicServers().then(setServers).catch(reason => setError(String(reason.message))).finally(() => setBusy(false));
+      }} />
       <Button title={help ? 'Скрыть инструкцию владельца' : 'Я хочу создать свой сервер — с чего начать?'} secondary onPress={() => setHelp(!help)} />
       {help ? (
         <Card>

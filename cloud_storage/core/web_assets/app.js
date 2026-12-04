@@ -277,4 +277,4 @@ dropZone.addEventListener("drop", event => {
 });
 $("close-preview").addEventListener("click",closePreview);
 $("preview").addEventListener("cancel",closePreview);
-window.addEventListener("pageshow",()=>run(async()=>{try{const session=await(await api("/v1/web/session")).json();csrf=session.csrf;$("server-name").textContent=session.server_name;await loadSpaces();}catch(error){loginView();status(error.message,true);}}));
+window.addEventListener("pageshow",()=>run(async()=>{try{const session=await(await api("/v1/web/session")).json();csrf=session.csrf;$("server-name").textContent=session.server_name;await loadSpaces();}catch(error){loginView();status(error.status===401?"Выберите сервер и войдите в свой аккаунт":error.message,error.status!==401);}}));

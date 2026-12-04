@@ -4,7 +4,7 @@ import { CLOUD_ORIGIN } from './deployment';
 import { isLocalCloudAddress } from './invitations';
 
 export type NetworkInvitation = { networkId: string; token: string; serverId: string; signup: string; networkCode: string };
-export type DirectoryServer = { id: string; networkId: string; name: string; url: string; online: boolean };
+export type DirectoryServer = { id: string; networkId: string; name: string; url: string; online: boolean; registration?: string; quota_gib?: number };
 const KEY = 'cloud-network-invitation-v1';
 
 function decode(value: string): unknown {
@@ -76,4 +76,16 @@ export async function loadNetworkInvitation(): Promise<string> { return (await S
 export async function clearPendingRegistration() {
   const code = await loadNetworkInvitation();
   if (code) await saveNetworkInvitation(parseNetworkInvitation(code).networkCode);
+}
+
+export async function listPublicServers(): Promise<DirectoryServer[]> {
+  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(CLOUD_ORIGIN + '/v1/public/servers', { signal: controller.signal, redirect: 'error' });
+    if (!response.ok) throw new Error('Список серверов недоступен. Повторите позже.');
+    const data = await response.json() as { servers: Record<string, unknown>[] };
+    const invitation = { networkId: 'public', token: '', serverId: '', signup: '', networkCode: '' };
+    const checked = validateDirectory({ network_id: 'public', name: 'Cloud Storage', servers: data.servers }, invitation).servers;
+    return checked.map((server, index) => ({ ...server, registration: String(data.servers[index]?.registration ?? 'invitation'), quota_gib: Number(data.servers[index]?.quota_gib ?? 100) }));
+  } finally { clearTimeout(timer); }
 }

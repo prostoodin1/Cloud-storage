@@ -61,18 +61,27 @@ def directory_request(route: str, payload: dict | None = None, token: str = '', 
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
-    request = urllib.request.Request(CLOUD_ORIGIN + route, data=json.dumps(payload).encode() if payload is not None else None,
-                                     headers=headers, method=method or ('POST' if payload is not None else 'GET'))
+    from http.client import HTTPSConnection
+    from urllib.parse import urlsplit
+    origin = urlsplit(CLOUD_ORIGIN)
+    if not route.startswith('/v1/') or route.startswith('//'):
+        raise ValueError('Некорректный запрос каталога')
+    connection = HTTPSConnection(origin.hostname, origin.port or 443, timeout=12)
     try:
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=12) as response:
-            raw = response.read(1024 * 1024 + 1)
-            if len(raw) > 1024 * 1024:
-                raise ValueError('Ответ каталога слишком большой')
-            return json.loads(raw)
-    except urllib.error.HTTPError as error:
-        raise ValueError('Каталог отклонил запрос. Проверьте приглашение сети или повторите позже') from error
-    except (OSError, ValueError) as error:
+        connection.request(method or ('POST' if payload is not None else 'GET'), route,
+            body=json.dumps(payload).encode() if payload is not None else None, headers=headers)
+        response = connection.getresponse()
+        raw = response.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError('Ответ каталога слишком большой')
+        if response.status >= 300:
+            raise ValueError('Каталог отклонил запрос. Проверьте приглашение или повторите позже')
+        return json.loads(raw)
+    except OSError as error:
         raise ValueError('Каталог сетей временно недоступен. Проверьте интернет') from error
+    finally:
+        connection.close()
+
 
 
 class NetworkPublisher:
@@ -148,8 +157,11 @@ class NetworkPublisher:
             if not data.get('registered'):
                 return
             url = self.endpoint()
-            directory_request(f"/v1/directory/networks/{data['network_id']}/servers/{data['server_id']}/heartbeat",
-                              {'name': data.get('server_name') or self.runtime.config.server_name, 'url': url}, data['publisher_token'])
+            policy = getattr(self, 'portal_policy', lambda: None)()
+            payload = {'name': data.get('server_name') or self.runtime.config.server_name, 'url': url}
+            if policy is not None:
+                payload.update(public_listing=policy.public_listing, registration_open=policy.registration_enabled, quota_gib=policy.quota_gib)
+            directory_request(f"/v1/directory/networks/{data['network_id']}/servers/{data['server_id']}/heartbeat", payload, data['publisher_token'])
             if url != data.get('url'):
                 data['url'] = url
                 self.store.save(data)

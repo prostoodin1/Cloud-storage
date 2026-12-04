@@ -36,13 +36,19 @@ export function LoginScreen({ onConnected, server, signupInvitation = '', onChan
           if (parsed.serverId !== server?.id || parsed.networkId !== server?.networkId) throw new Error('Это приглашение для другого сервера. Выберите его в списке серверов.');
           registrationCode = parsed.signup;
         }
-        if (!/^CSA1\.[A-Za-z0-9_-]{43}$/.test(registrationCode)) throw new Error('Вставьте приглашение для создания аккаунта, которое выдал владелец сервера.');
+        if (!(server?.registration === 'open' && !registrationCode) && !/^CSA1\.[A-Za-z0-9_-]{43}$/.test(registrationCode)) throw new Error('Вставьте приглашение для создания аккаунта, которое выдал владелец сервера.');
       }
       const api = new CloudApi(targetUrl);
       const health = await api.health();
       const accountName = username.trim().toLocaleLowerCase();
       const deviceName = Device.deviceName ?? 'Мой телефон';
       const platform = Platform.OS === 'android' ? 'Android' : Platform.OS;
+      if (registering && server?.registration === 'open' && !registrationCode) {
+        const created = await api.signup(accountName, password);
+        setUsername(created.username); setPassword(''); setConfirmation(''); setRegistering(false);
+        setError('Аккаунт создан. Теперь введите выбранный пароль и войдите.');
+        return;
+      }
       const result = registering
         ? await api.registerAccount(accountName, password, registrationCode, deviceName, platform)
         : await api.loginNewDevice(accountName, password, deviceName, platform);
@@ -78,12 +84,12 @@ export function LoginScreen({ onConnected, server, signupInvitation = '', onChan
           placeholder="Пароль аккаунта" secureTextEntry textContentType="password" />
         {registering ? <>
           <Field label="Повтор пароля" value={confirmation} onChangeText={setConfirmation} secureTextEntry />
-          {!signupInvitation ? <Field label="Приглашение от владельца" value={invitation} onChangeText={setInvitation}
+          {!signupInvitation && server?.registration !== 'open' ? <Field label="Приглашение от владельца" value={invitation} onChangeText={setInvitation}
             placeholder="CSA1.… или CSJ1.…" autoCorrect={false} autoCapitalize="none" /> : null}
         </> : null}
         {error ? <Notice tone="red">{error}</Notice> : null}
-        <Button title={registering ? 'Создать аккаунт и войти' : 'Войти'} onPress={connect} busy={busy} />
-        <Button title={registering ? 'У меня уже есть аккаунт — войти' : 'Нет аккаунта — создать по приглашению'} secondary
+        <Button title={registering ? server?.registration === 'open' ? 'Создать аккаунт' : 'Создать аккаунт и войти' : 'Войти'} onPress={connect} busy={busy} />
+        <Button title={registering ? 'У меня уже есть аккаунт — войти' : server?.registration === 'open' ? 'Создать аккаунт · 100 ГБ' : 'Нет аккаунта — создать по приглашению'} secondary
           disabled={busy} onPress={() => { setRegistering(!registering); setError(''); }} />
       </Card>
       {onChangeServer ? <Button title="Выбрать другой сервер" secondary disabled={busy} onPress={onChangeServer} /> : null}

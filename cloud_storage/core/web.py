@@ -93,14 +93,14 @@ class BrowserAccess:
         self.allowed(request)
         token = request.cookies.get(COOKIE, "")
         if not token or len(token) > 256:
-            raise HTTPException(401, "Введите новый код подключения из Manager")
+            raise HTTPException(401, "Войдите с логином и паролем своего аккаунта")
         with self.runtime.database.connection() as connection:
             row = connection.execute(
                 "SELECT device_id FROM web_sessions WHERE token_hash = ? AND expires_at > ?",
                 (self.fingerprint(token), int(time.time())),
             ).fetchone()
         if row is None:
-            raise HTTPException(401, "Сеанс завершён. Введите новый код подключения")
+            raise HTTPException(401, "Сеанс завершён. Войдите в аккаунт")
         try:
             device = self.runtime.repository.get_device(row["device_id"])
             user = self.runtime.repository.get_user(device.user_id)
@@ -169,6 +169,8 @@ class BrowserAccess:
         def asset(name: str):
             allowed = {
                 "app.js": "text/javascript",
+                "portal.js": "text/javascript",
+                "portal.css": "text/css",
                 "app.webmanifest": "application/manifest+json",
                 "icon-192.png": "image/png",
                 "icon-512.png": "image/png",

@@ -19,7 +19,7 @@ class DirectoryBodyLimit:
 
     async def __call__(self, scope, receive, send):
         path = scope.get('path', '')
-        protected = path.startswith('/v1/directory/') or path.startswith('/v1/admin/network') or path == '/v1/auth/register'
+        protected = path.startswith('/v1/directory/') or path.startswith('/v1/admin/network') or path in ('/v1/auth/register', '/v1/auth/signup', '/v1/auth/sign-in', '/v1/web/signup', '/v1/web/account', '/v1/public/servers', '/v1/portal/server')
         if scope['type'] != 'http' or not protected:
             return await self.app(scope, receive, send)
         async def no_cache(message):
@@ -56,6 +56,9 @@ class NetworkCreate(BaseModel):
 
 
 class ServerEntry(BaseModel):
+    public_listing: bool = False
+    registration_open: bool = False
+    quota_gib: int = Field(default=100, ge=1, le=10240)
     name: str = Field(min_length=1, max_length=80)
     url: str = Field(min_length=1, max_length=2048)
     server_id: str = Field(default='', max_length=32)
@@ -126,7 +129,7 @@ def install_network_routes(app, runtime, require_manager, creation_limiter):
     @app.post('/v1/directory/networks/{network_id}/servers/{server_id}/heartbeat')
     def heartbeat(network_id: str, server_id: str, body: ServerEntry,
                   authorization: str | None = Header(default=None)):
-        return perform(directory.heartbeat, network_id, server_id, token(authorization), body.name, body.url)
+        return perform(directory.heartbeat, network_id, server_id, token(authorization), body.name, body.url, body.public_listing, body.registration_open, body.quota_gib)
 
     @app.delete('/v1/directory/networks/{network_id}/servers/{server_id}')
     def revoke(network_id: str, server_id: str, authorization: str | None = Header(default=None)):

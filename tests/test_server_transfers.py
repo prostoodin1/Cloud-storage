@@ -9,6 +9,20 @@ from cloud_storage.core.api import create_app
 from cloud_storage.core.config import CoreConfig
 
 
+@pytest.fixture(autouse=True)
+def isolated_staging_capacity(monkeypatch):
+    # Staging behaviour must not depend on the machine's current free disk space.
+    import shutil
+    from pathlib import Path
+    original = shutil.disk_usage
+    def usage(path):
+        if Path(path).name == 'CloudStorageCache':
+            value = original(path)
+            return type(value)(100 * 1024**3, 20 * 1024**3, 80 * 1024**3)
+        return original(path)
+    monkeypatch.setattr('cloud_storage.core.storage.shutil.disk_usage', usage)
+
+
 def provision(tmp_path):
     config = CoreConfig(
         data_directory=tmp_path / "core",

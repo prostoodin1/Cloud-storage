@@ -13,7 +13,7 @@ function secure(response) {
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Referrer-Policy', 'same-origin');
   headers.set('X-Frame-Options', 'DENY');
-  headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src 'self' blob: https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   return new Response(response.body, {status: response.status, headers});
 }
 
@@ -55,11 +55,64 @@ async function legacyInfo(env, request, siteOrigin) {
     online: true, registration: 'upgrade-required', quota_gib: null, server_version: health.version};
 }
 
+const captchaActions = new Map([
+  ['/v1/web/signup', 'signup'], ['/v1/web/login', 'login'], ['/v1/web/pair', 'pair'],
+]);
+
+async function smallJson(request) {
+  const reader = request.body?.getReader();
+  if (!reader) throw new Error('invalid-json');
+  const chunks = [];
+  let length = 0;
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > 16384) { await reader.cancel(); throw new Error('too-large'); }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  const data = JSON.parse(new TextDecoder().decode(bytes));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('invalid-json');
+  return data;
+}
+
+async function verifyCaptcha(request, env, action, data) {
+  if (!env.TURNSTILE_SECRET || !env.TURNSTILE_SITE_KEY) {
+    return json({detail: 'Защита от спама временно недоступна. Попробуйте позже.'}, 503);
+  }
+  const token = data.captcha_token;
+  if (typeof token !== 'string' || !token.trim() || token.length > 2048) {
+    return json({detail: 'Пройдите проверку «Я не робот» перед отправкой формы.'}, 422);
+  }
+  try {
+    const body = new URLSearchParams({secret: env.TURNSTILE_SECRET, response: token});
+    const ip = request.headers.get('CF-Connecting-IP');
+    if (ip) body.set('remoteip', ip);
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST', body, signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return json({detail: 'Проверка защиты временно недоступна. Попробуйте позже.'}, 503);
+    const result = await response.json();
+    if (result.success !== true || result.action !== action || result.hostname !== new URL(request.url).hostname) {
+      return json({detail: 'Проверка не пройдена или истекла. Обновите капчу и повторите.'}, 403);
+    }
+  } catch {
+    return json({detail: 'Не удалось проверить капчу. Попробуйте ещё раз.'}, 503);
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === '/site-health') return secure(json({site: 'Cloud Storage', status: 'ok'}));
+    if (path === '/v1/site/captcha' && request.method === 'GET') {
+      return secure(json({enabled: Boolean(env.TURNSTILE_SECRET && env.TURNSTILE_SITE_KEY), sitekey: env.TURNSTILE_SITE_KEY || ''}));
+    }
     if (!path.startsWith('/v1/')) {
       if (!['GET', 'HEAD'].includes(request.method)) return secure(json({detail: 'Method not allowed'}, 405));
       const asset = new URL(request.url);
@@ -72,7 +125,16 @@ export default {
       return secure(json({detail: 'Запрос с другого сайта запрещён'}, 403));
     }
     try {
-      let response = await callBackend(env, path + url.search, request);
+      let payload;
+      if (request.method === 'POST' && captchaActions.has(path)) {
+        try { payload = await smallJson(request); }
+        catch (error) { return secure(json({detail: 'Некорректная или слишком большая форма.'}, error.message === 'too-large' ? 413 : 400)); }
+        const rejected = await verifyCaptcha(request, env, captchaActions.get(path), payload);
+        if (rejected) return secure(rejected);
+        delete payload.captcha_token;
+        delete payload['cf-turnstile-response'];
+      }
+      let response = await callBackend(env, path + url.search, request, request.method, payload);
       if (request.method === 'GET' && ['/v1/public/servers', '/v1/portal/server'].includes(path)) {
         if (response.status === 404) {
           const current = await legacyInfo(env, request, url.origin);

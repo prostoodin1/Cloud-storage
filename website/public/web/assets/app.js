@@ -19,7 +19,13 @@ async function api(url, options = {}) {
   }
   return response;
 }
-const json = (url, method, body) => api(url, {method, headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+const json = async (url, method, body) => {
+  const actions={"/v1/web/signup":"signup","/v1/web/login":"login","/v1/web/pair":"pair"};
+  const action=method==="POST"?actions[url]:null;
+  if(action)body={...body,captcha_token:await window.cloudStorageCaptcha.token(action)};
+  try { return await api(url,{method,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}); }
+  finally { if(action)window.cloudStorageCaptcha.reset(action); }
+};
 async function ask(title, initial = "", confirmation = false) {
   const dialog=$("edit-dialog"), input=$("edit-name");
   $("edit-title").textContent=title; input.value=initial;input.hidden=confirmation;input.required=!confirmation;$("edit-label").hidden=confirmation;

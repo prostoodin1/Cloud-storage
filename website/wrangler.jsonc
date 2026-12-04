@@ -13,5 +13,8 @@
       "binding": "STORAGE_SERVER",
       "service": "cloud-storage"
     }
-  ]
+  ],
+  "vars": {
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGfb0KctKn5ap0B1"
+  }
 }

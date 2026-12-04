@@ -43,6 +43,7 @@
     state.pending = (async () => {
       try {
         const config = await load();
+        message(action, 'Подтвердите проверку Cloudflare ниже, затем отправьте форму.');
         state.widget = window.turnstile.render(`#captcha-${action}`, {
           sitekey: config.sitekey, action, theme: 'dark', language: 'ru', size: 'flexible',
           callback: token => { state.token = token; message(action, 'Проверка пройдена. Можно отправить форму.'); },

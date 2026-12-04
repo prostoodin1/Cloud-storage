@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud Storage — мои файлы</title>
+  <link rel="manifest" href="/web/assets/app.webmanifest">
+  <link rel="stylesheet" href="/web/assets/app.css">
+  <link rel="stylesheet" href="/web/assets/account.css">
+  <script src="/web/assets/app.js" defer></script>
+  <script src="/web/assets/portal.js" defer></script>
+  <link rel="stylesheet" href="/web/assets/portal.css">
+</head>
+<body>
+  <header><span class="logo">CS</span><strong>Cloud Storage</strong><span id="server-name">Личное облако</span><button id="files-open" hidden>Мои файлы</button><button id="menu-home">Главная</button><button id="account-open" hidden>Личный кабинет</button><button id="logout" hidden>Выйти</button></header>
+  <main>
+    <section id="home" class="portal-home">
+      <span class="eyebrow">ВАШЕ ЛИЧНОЕ ОБЛАКО</span><h1>Всё своё.<br>В одном месте.</h1>
+      <p class="lead">100 ГБ для ваших файлов. Один аккаунт на сайте, в приложении и в Проводнике.</p>
+      <div class="portal-columns"><article class="glass"><span class="eyebrow">НАЧАТЬ</span><h2>Выберите свой сервер</h2><p>Здесь показаны реальные серверы, доступные для подключения.</p><div id="public-servers" role="list" aria-label="Доступные серверы"></div><button id="reload-servers">Обновить список</button></article>
+      <article class="glass"><span class="eyebrow">ВСЕГДА ПОД РУКОЙ</span><h2>Облако как обычный диск</h2><p>Создайте аккаунт, войдите в приложение и подключите диск к Проводнику. Файлы останутся на выбранном сервере.</p><button id="home-login" class="primary">Войти в свой аккаунт</button><button id="home-register">Создать аккаунт · 100 ГБ</button><p class="muted">У каждого сервера свои аккаунты и правила. 100 ГБ — лимит личного пространства; запись зависит от свободного места сервера.</p></article></div>
+    </section>
+    <section id="signup" class="login glass" hidden><button id="signup-back">← Главное меню</button><span class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</span><h1>Создать аккаунт</h1><p id="signup-server"></p><form id="signup-form"><label for="signup-username">Логин</label><input id="signup-username" required minlength="3" maxlength="32" autocomplete="username"><label for="signup-password">Пароль</label><input id="signup-password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><label for="signup-repeat">Повтор пароля</label><input id="signup-repeat" type="password" required minlength="8" autocomplete="new-password"><button id="signup-submit" class="primary">Создать аккаунт</button></form><p class="muted">После регистрации войдите с этим логином и паролем. Пароль не показывается и не хранится открытым.</p></section>
+    <section id="account-panel" class="glass login" hidden><button id="account-back">← Мои файлы</button><h1>Личный кабинет</h1><p id="account-summary"></p><h2>Ваши серверы</h2><div id="account-servers"></div><form id="account-form"><label for="account-login">Логин</label><input id="account-login" required minlength="3" maxlength="32" autocomplete="username"><label for="account-current">Текущий пароль</label><input id="account-current" type="password" required autocomplete="current-password"><label for="account-next">Новый пароль — если хотите изменить</label><input id="account-next" type="password" minlength="8" maxlength="128" autocomplete="new-password"><label for="account-repeat">Повтор нового пароля</label><input id="account-repeat" type="password" autocomplete="new-password"><button class="primary">Сохранить изменения</button></form><h2>Подключить диск</h2><p>Откройте Windows-клиент → войдите в этот аккаунт → «Личный кабинет» → «Диск в Проводнике». Выберите букву и подключите диск.</p><a href="https://github.com/prostoodin1/Cloud-storage/releases">Скачать приложение Cloud Storage</a></section>
+    <section id="login" class="login" hidden>
+      <span class="eyebrow">ВАШИ ФАЙЛЫ · В ВАШЕМ БРАУЗЕРЕ</span>
+      <button id="login-back">← Главное меню</button><h1>Войти в облако</h1>
+      <p>Если аккаунт уже создан, используйте свой логин и пароль.</p>
+      <form id="login-form">
+        <label for="username">Логин</label><input id="username" required minlength="3" maxlength="32" autocomplete="username">
+        <label for="password">Пароль</label><input id="password" type="password" required autocomplete="current-password">
+        <label class="remember"><input id="remember-login" type="checkbox"> Это доверенное устройство — запомнить меня</label>
+        <button id="login-button" class="primary" type="submit">Войти</button>
+      </form>
+      <details><summary>Закрытый сервер: подключение по коду</summary>
+      <p>Введите текущий динамический код из Server Manager. Он действует 5 минут и автоматически создаст вам аккаунт.</p>
+      <form id="pair-form"><label for="code">Введите код подключения</label><textarea id="code" rows="3" required spellcheck="false" autocomplete="off" placeholder="CS3.…"></textarea><label class="remember"><input id="remember-pair" type="checkbox"> Это доверенное устройство — запомнить меня</label><button id="connect" type="submit">Подключиться по коду</button></form>
+      <p class="muted">Не передавайте код посторонним. Вход даёт доступ к пространству, назначенному сервером; администратор может отозвать доступ.</p></details>
+    </section>
+    <section id="workspace" class="workspace" hidden>
+      <aside><span class="eyebrow">ПРОСТРАНСТВА</span><nav id="spaces" aria-label="Пространства"></nav><p class="muted">Файлы хранятся на вашем сервере. Права управляются в Manager.</p></aside>
+      <section class="files"><div class="heading"><div><span class="eyebrow">МОИ ФАЙЛЫ</span><h1 id="space-name">Хранилище</h1></div><span id="quota" class="muted"></span></div>
+        <div class="toolbar"><button id="up">↑ Назад</button><button id="refresh">Обновить</button><button id="new-folder">Создать папку</button><button id="upload" class="primary">Загрузить файлы</button><input id="file-input" type="file" multiple hidden></div>
+        <nav id="breadcrumbs" aria-label="Текущая папка"></nav>
+        <div class="table-wrap"><table><thead><tr><th>Название</th><th>Размер</th><th>Изменён</th><th>Действия</th></tr></thead><tbody id="entries"></tbody></table></div>
+        <p id="empty" class="empty" hidden>В этой папке пока нет файлов</p>
+      </section>
+    </section>
+    <section id="transfer-panel" hidden aria-label="Передачи">
+      <strong id="transfer-name"></strong>
+      <progress id="transfer-progress" max="100" value="0"></progress>
+      <p id="transfer-state" role="status"></p>
+    </section>
+    <p id="status" role="status" aria-live="polite">Проверяем подключение…</p>
+  </main>
+  <dialog id="preview"><div class="heading"><h2 id="preview-title">Просмотр</h2><button id="close-preview">Закрыть</button></div><div id="preview-content"></div></dialog>
+  <dialog id="edit-dialog"><form method="dialog"><h2 id="edit-title">Имя файла</h2><label id="edit-label" for="edit-name">Название</label><input id="edit-name" autocomplete="off"><div class="toolbar"><button value="cancel" formnovalidate>Отмена</button><button id="edit-ok" value="ok" class="primary">Сохранить</button></div></form></dialog>
+  <dialog id="new-credentials" class="credentials"><h2>Ваш новый аккаунт</h2><p>Сохраните данные. Пароль показывается только сейчас.</p><pre id="credentials-text"></pre><div class="toolbar"><button id="copy-credentials" type="button">Копировать логин и пароль</button><button id="close-credentials" class="primary" type="button">Готово</button></div></dialog>
+  <footer>Cloud Storage · защищённый веб-доступ</footer>
+</body>
+</html>

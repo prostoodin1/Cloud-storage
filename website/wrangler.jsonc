@@ -1,0 +1,17 @@
+{
+  "name": "cloud-storage-site",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-04",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "services": [
+    {
+      "binding": "STORAGE_SERVER",
+      "service": "cloud-storage"
+    }
+  ]
+}

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cloud Storage — личное облако для ваших файлов</title>
   <meta name="description" content="Что такое Cloud Storage: хранение файлов на выбранном сервере, доступ через браузер и приложения Windows и Android, личный кабинет и диск в Проводнике.">
+  <link rel="icon" href="/web/assets/logo.svg" type="image/svg+xml">
   <link rel="manifest" href="/web/assets/app.webmanifest">
   <link rel="stylesheet" href="/web/assets/app.css">
   <link rel="stylesheet" href="/web/assets/account.css">
@@ -14,7 +15,7 @@
   <link rel="stylesheet" href="/web/assets/portal.css">
 </head>
 <body>
-  <header><span class="logo">CS</span><strong>Cloud Storage</strong><span id="server-name">Личное облако</span><button id="files-open" hidden>Мои файлы</button><button id="menu-home">Главная</button><button id="account-open" hidden>Личный кабинет</button><button id="logout" hidden>Выйти</button></header>
+  <header><img class="logo" src="/web/assets/logo.svg" alt="" width="40" height="40"><strong>Cloud Storage</strong><span id="server-name">Личное облако</span><button id="files-open" hidden>Мои файлы</button><button id="menu-home">Главная</button><button id="account-open" hidden>Личный кабинет</button><button id="logout" hidden>Выйти</button></header>
   <main>
     <section id="home" class="portal-home">
       <span class="eyebrow">ВАШЕ ЛИЧНОЕ ОБЛАКО</span><h1>Ваши файлы.<br>Ваш личный облачный диск.</h1>
@@ -31,7 +32,7 @@
         <ol><li><strong>Выберите сервер</strong><span>Он хранит ваши файлы и задаёт доступный объём. Смотрите его состояние в списке ниже.</span></li><li><strong>Создайте аккаунт</strong><span>Придумайте логин и пароль и пройдите проверку от спама. Для закрытого сервера нужно приглашение владельца.</span></li><li><strong>Войдите в хранилище</strong><span>После регистрации отдельно войдите с выбранными логином и паролем. В кабинете можно изменить данные аккаунта.</span></li><li><strong>Выберите удобный способ работы</strong><span>Пользуйтесь сайтом или установите приложение. Для диска в Проводнике потребуется Windows-клиент.</span></li></ol>
       </section>
       <div class="start-heading" id="servers"><span class="eyebrow">ТЕПЕРЬ МОЖНО НАЧАТЬ</span><h2>Выберите, где будут ваши файлы</h2><p>Аккаунт создаётся на конкретном сервере. Его логин и пароль подходят для сайта и приложений этого сервера.</p></div>
-      <div class="portal-columns"><article class="glass"><span class="eyebrow">НАЧАТЬ</span><h2>Выберите свой сервер</h2><p>Здесь показаны реальные серверы, доступные для подключения.</p><div id="public-servers" role="list" aria-label="Доступные серверы"></div><button id="reload-servers">Обновить список</button></article>
+      <div class="portal-columns"><article class="glass"><span class="eyebrow">НАЧАТЬ</span><h2>Выберите свой сервер</h2><p>Выбирайте сервер знакомого владельца: именно у него хранятся ваши файлы. Аккаунт создаётся отдельно на каждом сервере. Для нового аккаунта нужны открытая регистрация и готовое хранилище.</p><p id="servers-freshness" aria-live="polite">Проверяем доступность…</p><p id="servers-advice"></p><div id="public-servers" role="list" aria-label="Доступные серверы"></div><button id="reload-servers">Обновить список</button></article>
       <article class="glass"><span class="eyebrow">ВСЕГДА ПОД РУКОЙ</span><h2>Облако как обычный диск</h2><p>Создайте аккаунт, войдите в приложение и подключите диск к Проводнику. Файлы останутся на выбранном сервере.</p><button id="home-login" class="primary">Войти в свой аккаунт</button><button id="home-register">Создать аккаунт</button><p class="muted">У каждого сервера свои аккаунты и правила. 100 ГБ — лимит личного пространства; запись зависит от свободного места сервера.</p></article></div>
       <section class="faq" aria-labelledby="faq-title"><h2 id="faq-title">Что важно знать перед регистрацией</h2>
         <details><summary>Что означают 100 ГБ?</summary><p>Это стандартный лимит нового аккаунта при открытой регистрации. Владелец сервера может задать другой объём. Квота не резервирует физическое место: для загрузки серверу нужны свободный диск и работающая служба. Фактический лимит и занятый объём показаны в вашем хранилище.</p></details>

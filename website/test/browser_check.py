@@ -36,7 +36,7 @@ try:
                 body = {'enabled': True, 'sitekey': 'isolated-test-key'}
             elif path == '/v1/web/session':
                 body, status = {'detail': 'Войдите в аккаунт'}, 401
-            elif path == '/v1/public/servers':
+            elif path == '/v1/site/servers':
                 body = {'servers': [{'name': 'Тестовый сервер QA', 'url': 'https://qa.example', 'online': True, 'registration': 'open', 'quota_gib': 100}]}
             elif path == '/v1/portal/server':
                 body = {'name': 'Тестовый сервер QA', 'registration': 'open', 'quota_gib': 100}

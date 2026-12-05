@@ -41,6 +41,7 @@ async function callBackend(env, path, request, method = request.method, body = u
     headers.set('content-type', 'application/json');
   }
   const init = {method, headers, redirect: 'manual', duplex: 'half'};
+  if (['/v1/health', '/v1/public/servers', '/v1/portal/server'].includes(path)) init.signal = AbortSignal.timeout(6000);
   if (!['GET', 'HEAD'].includes(method)) init.body = body === undefined ? request.body : JSON.stringify(body);
   return env.STORAGE_SERVER.fetch(new Request(new URL(path, BACKEND), init));
 }
@@ -112,6 +113,32 @@ export default {
     if (path === '/site-health') return secure(json({site: 'Cloud Storage', status: 'ok'}));
     if (path === '/v1/site/captcha' && request.method === 'GET') {
       return secure(json({enabled: Boolean(env.TURNSTILE_SECRET && env.TURNSTILE_SITE_KEY), sitekey: env.TURNSTILE_SITE_KEY || ''}));
+    }
+    if (path === '/v1/site/servers' && request.method === 'GET') {
+      const checked_at = new Date().toISOString();
+      try {
+        const healthResponse = await callBackend(env, '/v1/health', request, 'GET');
+        if (!healthResponse.ok || (await healthResponse.clone().json()).status !== 'ok') throw Error('unreachable');
+        const health = await healthResponse.json();
+        let current = await legacyInfo(env, request, url.origin);
+        let peers = [];
+        try {
+          const response = await callBackend(env, '/v1/public/servers', request, 'GET');
+          if (response.ok) {
+            const data = await response.json();
+            const own = data.servers.find(row => row.url?.replace(/\/$/, '') === BACKEND);
+            if (own) current = {...own, url: url.origin};
+            peers = data.servers.filter(row => row.url?.replace(/\/$/, '') !== BACKEND)
+              .map(row => ({...row, status_source: 'heartbeat', checked_at}));
+          }
+        } catch { /* A working health endpoint still permits existing account login. */ }
+        if (!current) throw Error('unreachable');
+        return secure(json({checked_at, servers: [{...current, online: true, server_version: health.version,
+          status_source: 'health', checked_at}, ...peers]}));
+      } catch {
+        return secure(json({checked_at, servers: [{id: 'own-server', name: 'Cloud Storage', url: url.origin,
+          online: false, registration: 'unavailable', quota_gib: null, status_source: 'health', checked_at}]}));
+      }
     }
     if (!path.startsWith('/v1/')) {
       if (!['GET', 'HEAD'].includes(request.method)) return secure(json({detail: 'Method not allowed'}, 405));

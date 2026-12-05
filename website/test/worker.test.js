@@ -5,6 +5,25 @@ import worker from '../src/index.js';
 const origin = 'https://cloud-storage-site.example';
 const backend = 'https://cloud-storage.prosto-v-odin1.workers.dev';
 const captchaConfig = {TURNSTILE_SECRET:'unit-test-secret',TURNSTILE_SITE_KEY:'unit-test-public-key'};
+test('live status reports an unreachable storage server without taking the website down', async () => {
+  const result = await worker.fetch(new Request(origin+'/v1/site/servers'), {STORAGE_SERVER:{fetch:async()=>{throw Error('offline');}}});
+  const data = await result.json();
+  assert.equal(result.status,200);
+  assert.equal(data.servers[0].online,false);
+  assert.equal(data.servers[0].registration,'unavailable');
+  assert.ok(Date.parse(data.checked_at));
+});
+test('live status uses health for own server and labels peer heartbeat status separately', async () => {
+  const result = await worker.fetch(new Request(origin+'/v1/site/servers'), {STORAGE_SERVER:{fetch:async request=>{
+    if(new URL(request.url).pathname==='/v1/health')return Response.json({status:'ok',version:'0.10.8b14'});
+    return Response.json({servers:[{url:backend,name:'Own',online:false,registration:'open',storage_ready:true,quota_gib:100},{url:'https://peer.example',name:'Peer',online:true}]});
+  }}});
+  const data=await result.json();
+  assert.equal(data.servers[0].online,true);
+  assert.equal(data.servers[0].url,origin);
+  assert.equal(data.servers[0].storage_ready,true);
+  assert.equal(data.servers[1].status_source,'heartbeat');
+});
 function passingCaptcha(t, action) { t.mock.method(globalThis,'fetch',async () => Response.json({success:true,hostname:'cloud-storage-site.example',action})); }
 
 test('homepage stays available when the storage computer is offline', async () => {

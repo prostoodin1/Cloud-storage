@@ -22,6 +22,7 @@ thread = threading.Thread(target=server.serve_forever, daemon=True)
 thread.start()
 origin = f'http://127.0.0.1:{server.server_port}'
 received = []
+server_online = True
 try:
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch(executable_path='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless=True)
@@ -37,7 +38,7 @@ try:
             elif path == '/v1/web/session':
                 body, status = {'detail': 'Войдите в аккаунт'}, 401
             elif path == '/v1/site/servers':
-                body = {'servers': [{'name': 'Тестовый сервер QA', 'url': 'https://qa.example', 'online': True, 'registration': 'open', 'quota_gib': 100}]}
+                body = {'servers': [{'name': 'Тестовый сервер QA', 'url': 'https://qa.example', 'online': server_online, 'registration': 'open', 'quota_gib': 100, 'storage_ready': True, 'status_source': 'health'}]}
             elif path == '/v1/portal/server':
                 body = {'name': 'Тестовый сервер QA', 'registration': 'open', 'quota_gib': 100}
             elif path == '/v1/web/signup':
@@ -55,6 +56,14 @@ try:
         page.goto(origin, wait_until='networkidle')
         expect(page.get_by_role('heading', name='Что здесь можно делать')).to_be_visible()
         expect(page.get_by_role('heading', name='Как начать пользоваться')).to_be_visible()
+        expect(page.locator('#public-servers')).to_contain_text('Готов к регистрации')
+        server_online = False
+        page.evaluate('portalServers()')
+        expect(page.locator('#public-servers')).to_contain_text('Не в сети')
+        expect(page.locator('#public-servers button').first).to_be_disabled()
+        server_online = True
+        page.evaluate('portalServers()')
+        expect(page.locator('#public-servers button').first).to_be_enabled()
         page.screenshot(path=str(output / 'desktop.png'), full_page=True)
         page.click('#home-register')
         expect(page.locator('#captcha-signup-status')).to_have_text('Проверка пройдена. Можно отправить форму.')

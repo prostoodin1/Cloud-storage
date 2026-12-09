@@ -116,6 +116,13 @@ class ClientApi:
         device_name: str,
         platform: str,
     ) -> dict[str, Any]:
+        try:
+            return self._json_request('/v1/auth/sign-in', method='POST', payload={
+                'username': username, 'password': password, 'device_name': device_name, 'platform': platform,
+            }, timeout=12.0)
+        except ClientApiError as error:
+            if error.status_code != 404:
+                raise
         return self._json_request(
             "/v1/auth/device-login",
             method="POST",
@@ -124,9 +131,20 @@ class ClientApi:
                 "password": password,
                 "device_name": device_name,
                 "platform": platform,
+                "remember": True,
             },
             timeout=10.0,
         )
+
+    def signup(self, username, password):
+        return self._json_request('/v1/auth/signup', method='POST',
+            payload={'username': username, 'password': password}, timeout=15.0)
+
+    def register_account(self, username, password, invitation, device_name, platform):
+        return self._json_request('/v1/auth/register', method='POST', payload={
+            'username': username, 'password': password, 'invitation': invitation,
+            'device_name': device_name, 'platform': platform,
+        }, timeout=15.0)
 
     def login_google_device(self, id_token: str, device_name: str, platform: str) -> dict[str, Any]:
         return self._json_request(
@@ -476,6 +494,12 @@ class ClientApi:
                 if response.will_close:
                     self.close()
                 if response.status >= 400:
+                    if response.status == 403 and attempt == 0 and method == 'GET' and self.token and self.token.startswith('csi_'):
+                        from cloud_storage.client.identity import refreshed_ticket
+                        from cloud_storage.client.settings import default_client_data_directory
+                        self.token = refreshed_ticket(default_client_data_directory(), self.token, self.server_url, force=True)
+                        request_headers['Authorization'] = 'Bearer '+self.token
+                        continue
                     self._raise_api_error(response.status, content, response.getheader("Retry-After"))
                 return json.loads(content.decode("utf-8")) if content else None
             except ClientApiError:
@@ -498,6 +522,10 @@ class ClientApi:
     def _headers(self) -> dict[str, str]:
         # Public zrok frontends may otherwise return an HTML consent page to an API client.
         headers = {"Accept": "application/json", "skip_zrok_interstitial": "1"}
+        if self.token and self.token.startswith('csi_'):
+            from cloud_storage.client.identity import refreshed_ticket
+            from cloud_storage.client.settings import default_client_data_directory
+            self.token = refreshed_ticket(default_client_data_directory(), self.token, self.server_url)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.remote_session:

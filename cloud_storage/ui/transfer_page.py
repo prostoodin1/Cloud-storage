@@ -108,9 +108,13 @@ class TransfersPage(QWidget):
             jobs = [(self.direction, item) for item in list(overview.get(self.direction, []))] if online else []
         active_statuses = {"receiving", "moving", "sending"}
         active = sum(str(item.get("status")) in active_statuses for _, item in jobs)
+        counts = overview.get("counts") or {}
+        directions = ("inbound", "outbound") if self.direction == "all" else (self.direction,)
+        if online and all(f"{direction}_active" in counts for direction in directions):
+            active = sum(int(counts[f"{direction}_active"]) for direction in directions)
         completed = sum(str(item.get("status")) == "completed" for _, item in jobs)
         failed = sum(str(item.get("status")) == "failed" for _, item in jobs)
-        self.active_card.set_value(str(active), "Активных операций" if online else "Core выключен")
+        self.active_card.set_value(str(active), "Активных операций" if online else "Хранилище недоступно")
         self.completed_card.set_value(str(completed), "В последних 100 операциях")
         self.failed_card.set_value(str(failed), "Требуют внимания" if failed else "Ошибок нет")
 
@@ -142,7 +146,7 @@ class TransfersPage(QWidget):
 
         clear_layout(self.rows)
         if not online:
-            empty = QLabel("Запустите серверное ядро, чтобы увидеть очередь передач.")
+            empty = QLabel("Очередь появится после подключения к хранилищу.")
             empty.setProperty("emptyState", True)
             self.rows.addWidget(empty)
         elif not jobs:

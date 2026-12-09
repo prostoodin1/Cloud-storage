@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 COLORS = {
     "background": "#0d0f12",
+    "accent": "#bdf46a",
     "surface": "#15181d",
     "surface_alt": "#1b1f25",
     "border": "#292e36",
@@ -254,8 +255,27 @@ def apply_theme(app: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.Highlight, QColor(COLORS["red"]))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("white"))
     app.setPalette(palette)
-    app.setStyleSheet(APP_STYLESHEET)
+    app.setStyleSheet(APP_STYLESHEET + EXPERIENCE_STYLESHEET)
     app.setWindowIcon(create_app_icon())
+
+
+EXPERIENCE_STYLESHEET = '''
+* { font-family: "Segoe UI Variable", "Segoe UI", sans-serif; }
+QLabel[textKind="hero"] { font-size: 34px; font-weight: 700; }
+QLabel[textKind="section"] { font-size: 20px; font-weight: 650; }
+QLabel[textKind="muted"] { color: #b6bec7; }
+QLabel[textKind="eyebrow"] { color: #bdf46a; font-size: 11px; letter-spacing: 2px; }
+QPushButton { border-radius: 10px; padding: 10px 16px; }
+QPushButton[primary="true"] { background: #bdf46a; color: #111318; border-color: #bdf46a; }
+QPushButton[primary="true"]:hover { background: #cdf98f; color: #111318; border-color: #cdf98f; }
+QPushButton[primary="true"]:disabled { background: #273022; color: #79816f; border-color: #35422e; }
+QPushButton:focus { border-color: #bdf46a; }
+QLineEdit:focus,QComboBox:focus,QListWidget:focus { border-color: #bdf46a; }
+QCheckBox::indicator:checked { background: #bdf46a; border-color: #bdf46a; }
+QTabBar::tab:selected { border-bottom-color: #bdf46a; }
+QStackedWidget { background: transparent; }
+QScrollArea { background: transparent; border: 0; }
+'''
 
 
 def create_app_icon() -> QIcon:

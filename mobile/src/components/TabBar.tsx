@@ -62,7 +62,7 @@ const styles = StyleSheet.create({
   item: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
   icon: { color: colors.muted, fontSize: 22, fontWeight: '800' },
   label: { color: colors.muted, fontSize: 11, fontWeight: '700' },
-  active: { color: colors.red },
+  active: { color: colors.accent },
   badge: {
     position: 'absolute',
     top: 8,
@@ -71,9 +71,9 @@ const styles = StyleSheet.create({
     height: 18,
     paddingHorizontal: 4,
     borderRadius: 9,
-    backgroundColor: colors.red,
+    backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { color: colors.white, fontSize: 10, fontWeight: '900' },
+  badgeText: { color: colors.background, fontSize: 10, fontWeight: '900' },
 });

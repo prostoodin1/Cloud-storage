@@ -47,6 +47,7 @@ type settingsDocument struct {
 }
 
 type profile struct {
+	TokenFile              string `json:"-"`
 	ProfileID              string `json:"profile_id"`
 	ServerURL              string `json:"server_url"`
 	ServerName             string `json:"server_name"`
@@ -86,10 +87,22 @@ type statusDocument struct {
 }
 
 type apiClient struct {
+	tokenFile     string
 	baseURL       *url.URL
 	token         string
 	remoteSession string
 	http          *http.Client
+}
+
+func (a *apiClient) authorizationToken() string {
+	if strings.HasPrefix(a.token, "csi_") && a.tokenFile != "" {
+		value, err := readProtectedToken(a.tokenFile, "csd_")
+		if err != nil {
+			return ""
+		}
+		return value
+	}
+	return a.token
 }
 
 func newAPIClient(p profile, token, remoteSession string) (*apiClient, error) {
@@ -124,6 +137,7 @@ func newAPIClient(p profile, token, remoteSession string) (*apiClient, error) {
 		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: systemRoots()}
 	}
 	return &apiClient{
+		tokenFile:     p.TokenFile,
 		baseURL:       base,
 		token:         token,
 		remoteSession: remoteSession,
@@ -159,7 +173,7 @@ func (a *apiClient) request(method, route string, body io.Reader, contentType st
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("skip_zrok_interstitial", "1")
-	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Authorization", "Bearer "+a.authorizationToken())
 	if a.remoteSession != "" {
 		req.Header.Set("X-Cloud-Remote-Session", a.remoteSession)
 	}
@@ -244,7 +258,7 @@ func (a *apiClient) download(spaceID, logicalPath, expectedHash string, destinat
 		return err
 	}
 	req.Header.Set("skip_zrok_interstitial", "1")
-	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Authorization", "Bearer "+a.authorizationToken())
 	if a.remoteSession != "" {
 		req.Header.Set("X-Cloud-Remote-Session", a.remoteSession)
 	}
@@ -301,7 +315,7 @@ func (a *apiClient) upload(spaceID, logicalPath, source string) error {
 	req.ContentLength = stat.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("skip_zrok_interstitial", "1")
-	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Authorization", "Bearer "+a.authorizationToken())
 	if a.remoteSession != "" {
 		req.Header.Set("X-Cloud-Remote-Session", a.remoteSession)
 	}
@@ -892,7 +906,8 @@ func loadProfile(dataDir, profileID string) (profile, string, string, error) {
 		if candidate.ProfileID != profileID {
 			continue
 		}
-		token, err := readProtectedToken(filepath.Join(dataDir, "tokens", profileID+".bin"), "csd_")
+		candidate.TokenFile = filepath.Join(dataDir, "tokens", profileID+".bin")
+		token, err := readProtectedToken(candidate.TokenFile, "csd_")
 		if err != nil {
 			return profile{}, "", "", err
 		}
@@ -962,7 +977,7 @@ func readProtectedToken(filename, prefix string) (string, error) {
 	defer localFree.Call(uintptr(unsafe.Pointer(output.data)))
 	plain := unsafe.Slice(output.data, output.length)
 	token := string(plain)
-	if !strings.HasPrefix(token, prefix) {
+	if !strings.HasPrefix(token, prefix) && !(prefix == "csd_" && strings.HasPrefix(token, "csi_")) {
 		return "", errors.New("protected token has an invalid prefix")
 	}
 	return token, nil

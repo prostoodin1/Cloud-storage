@@ -5,6 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 
   return {
     ...config,
+    plugins: [...(config.plugins || []), './plugins/withCloudDocuments.cjs'],
     name: isManager ? 'Cloud Storage Manager' : 'Cloud Storage',
     slug: isManager ? 'cloud-storage-mobile-manager' : 'cloud-storage-mobile',
     scheme: isManager ? 'cloudstoragemanager' : 'cloudstorage',

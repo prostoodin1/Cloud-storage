@@ -30,6 +30,25 @@ from cloud_storage.core.config import CoreConfig
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+def test_real_close_quits_even_when_tray_disabled_last_window_shutdown(monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    app = SimpleNamespace(quit=lambda: calls.append("quit"))
+    monkeypatch.setattr("cloud_storage.client.window.QApplication",
+                        SimpleNamespace(instance=lambda: app))
+    window = SimpleNamespace(
+        _lifecycle_event=lambda message: None,
+        _quit_requested=False,
+        profile=SimpleNamespace(close_to_tray=False),
+        tray_icon=SimpleNamespace(hide=lambda: calls.append("hide")),
+        _prepare_shutdown=lambda: calls.append("shutdown"),
+    )
+    event = SimpleNamespace(accept=lambda: calls.append("accept"), spontaneous=lambda: False)
+    ClientWindow.closeEvent(window, event)
+    assert calls == ["shutdown", "accept", "hide", "quit"]
+
+
 def test_client_profile_and_device_token_are_persisted(tmp_path) -> None:
     store = ClientSettingsStore(tmp_path)
     profile = ClientProfile(
@@ -154,12 +173,16 @@ def test_desktop_client_window_smoke(tmp_path) -> None:
     window.reconnect_timer.stop()
     app.processEvents()
 
-    assert window.stack.count() == 7
+    assert [button.text() for button in window.primary_navigation.values()] == ['Файлы','Передачи','Настройки']
+    assert window.home_page is not None
     assert window.account_page is not None
     assert window.help_page.article_list.count() > 0
     assert window.discover_button.text() == "Найти в сети"
     assert window.remote_login_button.text() == "Войти через интернет"
-    assert window.account_login_button.text() == "Войти по логину"
+    assert window.account_login_button.text() == "Войти"
+    assert window.connection_modes.currentIndex() == 0
+    assert window.server_url.isHidden()
+    assert not window.password.isHidden()
     assert window.server_selector.count() == 1
     assert window.nav_actions[1].isEnabled() is False
     assert not window.nav_actions[3].isVisible()
@@ -170,6 +193,45 @@ def test_desktop_client_window_smoke(tmp_path) -> None:
     assert window.server_selector.count() == 2
     assert window.profile.profile_id != "default"
     window.close()
+
+
+def test_account_login_uses_own_cloud_and_remembers_legacy_server_session(tmp_path, monkeypatch):
+    from cloud_storage.deployment import CLOUD_ORIGIN
+
+    app = QApplication.instance() or QApplication([])
+    calls = []
+
+    class LegacyApi:
+        def __init__(self, url, **kwargs):
+            assert url == CLOUD_ORIGIN
+
+        def health(self):
+            return {"server_name": "QA"}
+
+        def login_new_device(self, username, password, *args):
+            calls.append((username, password))
+            return {"device_token": "csd_test", "device": {"status": "pending"}}
+
+        def create_remote_session(self, username, password):
+            assert (username, password) == calls[0]
+            return {"session_token": "css_legacy_test"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("cloud_storage.client.window.ClientApi", LegacyApi)
+    window = ClientWindow(ClientSettingsStore(tmp_path), smoke_test=True)
+    window.username.setText("existing")
+    window.password.setText("synthetic-password")
+    window.server_url.setText("https://must-not-receive-password.example")
+    results = []
+    window._start_task = lambda function, *args, **kwargs: results.append(function())
+    window.login_new_device()
+    assert results[0]["server_url"] == CLOUD_ORIGIN
+    assert results[0]["pairing"]["remote_session_token"] == "css_legacy_test"
+    assert len(calls) == 1
+    window.close()
+    app.processEvents()
 
 
 def test_client_recovers_changed_lan_address_by_pinned_server_identity(
@@ -303,6 +365,13 @@ def test_client_api_pairing_and_file_round_trip(tmp_path) -> None:
         port = probe.getsockname()[1]
     config = CoreConfig(data_directory=tmp_path / "core", port=port, max_upload_bytes=1024**2)
     app = create_app(config)
+    # Match the temporary storage limits used by the core API fixtures. This
+    # test exercises authentication and transfer integrity on a small payload.
+    with app.state.runtime.database.transaction() as connection:
+        connection.execute(
+            "UPDATE storage_roots SET min_free_bytes = 0, max_fill_percent = 99 "
+            "WHERE id = 'default'"
+        )
     server = uvicorn.Server(
         uvicorn.Config(
             app,

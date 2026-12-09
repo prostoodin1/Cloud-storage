@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from cloud_storage.core.registration import REGISTRATION_SCHEMA
+
 
 def is_database_busy(exc: sqlite3.Error) -> bool:
     """Include extended BUSY/LOCKED codes without hiding other SQLite failures."""
@@ -518,7 +520,7 @@ class Database:
             # Journal mode persists in the file. Changing it on every request
             # can require a lock even when that request only needs a WAL reader.
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.executescript(SCHEMA)
+            connection.executescript(SCHEMA + REGISTRATION_SCHEMA)
             root_columns = {
                 row[1] for row in connection.execute("PRAGMA table_info(storage_roots)").fetchall()
             }

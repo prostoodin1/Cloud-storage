@@ -28,7 +28,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -67,8 +69,23 @@ from cloud_storage.ui.dialogs import (
     SpaceDialog,
     UserEditDialog,
 )
+from cloud_storage.ui.experience import (
+    ActionButton,
+    LinkPage,
+    LivingSurface,
+    ServerOverview,
+    StorageHome,
+    brand_mark,
+)
 from cloud_storage.ui.launcher import ManagerLauncher
 from cloud_storage.ui.navigation import NavigationCapsule
+from cloud_storage.ui.network_share_page import NetworkSharePage
+from cloud_storage.ui.onboarding import (
+    AccountDialog,
+    DevicesDialog,
+    NetworkSetupDialog,
+    PortalSettingsDialog,
+)
 from cloud_storage.ui.pages import DashboardPage, DisksPage, SettingsPage
 from cloud_storage.ui.transfer_page import TransfersPage
 from cloud_storage.ui.update_page import UpdatePage
@@ -76,7 +93,7 @@ from cloud_storage.ui.widgets import apply_context_tooltips
 
 
 class _CoreHealthSignals(QObject):
-    completed = Signal(object)
+    completed = Signal(object, object)
     finished = Signal()
 
 
@@ -87,11 +104,17 @@ class _CoreHealthTask(QRunnable):
         self.signals = _CoreHealthSignals()
 
     def run(self) -> None:
+        health = None
+        transfers = None
         try:
-            self.signals.completed.emit(self.client.try_health(timeout=0.4))
+            health = self.client.try_health(timeout=0.4)
+            if health:
+                transfers = self.client.transfers(limit=100)
+                health["identity"] = self.client.identity_status()
         except Exception:  # Background health polling must never terminate the UI.
-            self.signals.completed.emit(None)
+            pass
         finally:
+            self.signals.completed.emit(health, transfers)
             self.signals.finished.emit()
 
 
@@ -101,14 +124,18 @@ class _StartupSignals(QObject):
 
 
 class _StartupTask(QRunnable):
-    def __init__(self, client: CoreClient, disks: DiskService) -> None:
+    def __init__(self, supervisor: CoreSupervisor, disks: DiskService) -> None:
         super().__init__()
-        self.client = client
+        self.supervisor = supervisor
         self.disks = disks
         self.signals = _StartupSignals()
 
     def run(self) -> None:
-        health = self.client.try_health()
+        self.signals.stage.emit("Подключаемся к хранилищу…")
+        try:
+            health = self.supervisor.ensure_available()
+        except (CoreApiError, CoreUnavailable, OSError):
+            health = None
         self.signals.stage.emit("Проверяем накопители…")
         try:
             disks = self.disks.discover()
@@ -191,6 +218,7 @@ class MainWindow(QMainWindow):
         self.core_summary: dict | None = None
         self.core_traffic: dict = {}
         self.traffic_period = "30d"
+        self.core_network: dict = {}
         self.core_users: list[dict] = []
         self.core_spaces: list[dict] = []
         self.core_devices: list[dict] = []
@@ -224,6 +252,7 @@ class MainWindow(QMainWindow):
         self._setup_banner_hidden = False
         self._nav_actions: list[QAction] = []
         self._nav_pages: list[QWidget] = []
+        self._primary_navigation: dict[QWidget, QPushButton] = {}
         self._health_task: _CoreHealthTask | None = None
         self._startup_task: _StartupTask | None = None
         self._startup_needs_refresh = False
@@ -244,11 +273,17 @@ class MainWindow(QMainWindow):
             self._show_page(self.dashboard_page)
 
     def _start_launcher(self) -> None:
-        task = _StartupTask(self.core_client, self.disk_service)
+        task = _StartupTask(self.core_supervisor, self.disk_service)
         self._startup_task = task
         task.signals.stage.connect(self.launcher.stage.setText)
         task.signals.completed.connect(self._finish_launcher)
         QThreadPool.globalInstance().start(task)
+        QTimer.singleShot(1500, self._open_workspace_during_startup)
+
+    def _open_workspace_during_startup(self) -> None:
+        if self._startup_task is not None and self.screens.currentWidget() is self.launcher:
+            self._show_page(self.dashboard_page)
+            self.statusBar().showMessage("Подключаем хранилище в фоне…")
 
     def _finish_launcher(self, health: object, disks: object, error: str) -> None:
         self._startup_task = None
@@ -259,17 +294,25 @@ class MainWindow(QMainWindow):
             self.audit.record("disk.scan.failed", f"Ошибка обнаружения дисков: {error}", "warning")
         message = (
             "Не удалось проверить накопители. Откройте «Диски» для повторной проверки."
-            if error else "Сервер пока не отвечает. Откройте «Главную», чтобы проверить состояние."
-            if self.core_health is None else ""
+            if error
+            else "Хранилище пока недоступно. Статус обновится автоматически."
+            if self.core_health is None
+            else ""
         )
         self._startup_needs_refresh = True
-        self._show_page(self.dashboard_page)
+        current_page = (
+            self.stack.currentWidget()
+            if self.screens.currentWidget() is self.workspace
+            else self.dashboard_page
+        )
+        self._show_page(current_page)
+        self.statusBar().clearMessage()
         if message:
             self.statusBar().showMessage(message, 10000)
         self._reset_refresh_timer()
 
     def _build_ui(self) -> None:
-        root = QWidget()
+        root = LivingSurface()
         root.setObjectName("AppRoot")
         self.workspace = root
         self.screens = QStackedWidget()
@@ -278,7 +321,7 @@ class MainWindow(QMainWindow):
         self.screens.addWidget(root)
         self.setCentralWidget(self.screens)
         root.setStyleSheet("""
-            QWidget#AppRoot { background: #0b0e12; }
+            QWidget#AppRoot { background: transparent; }
             QFrame[card="true"] { background: #151a21; border: 1px solid #303943;
                 border-radius: 14px; }
             QLabel#BrandMark { color: #2d2415; background: #f2cf8b; border-radius: 10px; }
@@ -287,9 +330,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(20, 14, 20, 12)
         layout.setSpacing(12)
         brand = QHBoxLayout()
-        mark = QLabel("CS")
-        mark.setObjectName("BrandMark")
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark = brand_mark()
         name_box = QVBoxLayout()
         name = QLabel("CLOUD STORAGE")
         name.setObjectName("Brand")
@@ -307,13 +348,14 @@ class MainWindow(QMainWindow):
         self.page_opacity.setEnabled(False)
         self.stack.setGraphicsEffect(self.page_opacity)
         self.page_transition = QPropertyAnimation(self.page_opacity, b"opacity", self)
-        self.page_transition.setDuration(155)
+        self.page_transition.setDuration(190)
         self.page_transition.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.page_transition.setStartValue(0.72)
+        self.page_transition.setStartValue(0.60)
         self.page_transition.setEndValue(1.0)
         self.page_transition.finished.connect(lambda: self.page_opacity.setEnabled(False))
         self.dashboard_page = DashboardPage()
         self.connection_page = ConnectionPage()
+        self.network_share_page = NetworkSharePage()
         self.disks_page = DisksPage()
         self.transfers_page = TransfersPage("all")
         self.receive_page = self.transfers_page
@@ -328,11 +370,59 @@ class MainWindow(QMainWindow):
         self.update_page.status_changed.connect(self.statusBar().showMessage)
         self.help_page = HelpPage(self.knowledge, "server")
         self.help_page.open_logs_requested.connect(self.open_logs_directory)
+        self.overview_page = ServerOverview()
+        self.storage_home = StorageHome()
+        self.overview_page.setup_requested.connect(self.open_identity_setup)
+        self.overview_page.invite_requested.connect(self.open_identity_members)
+        self.overview_page.files_requested.connect(self.open_identity_files)
+        self.overview_page.storage_requested.connect(lambda: self._show_page(self.storage_home))
+        self.overview_page.transfers_requested.connect(lambda: self._show_page(self.transfers_page))
+        self.storage_home.setup_requested.connect(self.open_identity_setup)
+        self.storage_home.advanced_requested.connect(lambda: self._show_page(self.disks_page))
+        self.members_home = LinkPage(
+            "Участники",
+            "Доступ к серверу выдаётся приглашением. Логин и пароль человек задаёт сам.",
+            [
+                (
+                    "Пригласить и управлять доступом",
+                    "В кабинете: участники, ссылки приглашений, объём и права.",
+                    self.open_identity_members,
+                ),
+                (
+                    "Подключить аккаунт владельца",
+                    "Привяжите этот компьютер к единому аккаунту.",
+                    self.open_identity_setup,
+                ),
+            ],
+        )
+        self.settings_home = LinkPage(
+            "Настройки",
+            "Аккаунт, обслуживание и дополнительные возможности.",
+            [
+                (
+                    "Аккаунт и безопасность",
+                    "Почта, защита входа и список устройств.",
+                    self.open_identity_account,
+                ),
+                (
+                    "Обновления",
+                    "Проверить и установить новую версию.",
+                    lambda: self._show_page(self.update_page),
+                ),
+                (
+                    "Дополнительно",
+                    "Автозапуск, резервные копии, прежние подключения и диагностика.",
+                    self.open_advanced_settings,
+                ),
+            ],
+        )
+        for page in (self.overview_page, self.storage_home, self.members_home, self.settings_home):
+            self.stack.addWidget(page)
         self.quick_navigation = NavigationCapsule()
-        self.quick_navigation.set_current_section("Главная")
+        self.quick_navigation.setText("Ещё  ▴")
         self.navigation_menu = self.quick_navigation.navigation_menu
         for label, page in (
-            ("Главная", self.dashboard_page),
+            ("Обзор", self.overview_page),
             ("Подключение", self.connection_page),
             ("Диски", self.disks_page),
             ("Передачи", self.transfers_page),
@@ -340,6 +430,7 @@ class MainWindow(QMainWindow):
             ("Обновления", self.update_page),
             ("Помощь", self.help_page),
             ("Система", self.control_page),
+            ("Сетевой диск", self.network_share_page),
         ):
             page.setProperty("navigationTitle", label)
             action = self.navigation_menu.addAction(label)
@@ -350,14 +441,43 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(page)
         self._nav_actions[0].setChecked(True)
         layout.addWidget(self.stack, 1)
-        layout.addWidget(self.quick_navigation, alignment=Qt.AlignmentFlag.AlignHCenter)
+        navigation = QHBoxLayout()
+        navigation.addStretch()
+        for title, page in (
+            ("Обзор", self.overview_page),
+            ("Хранилище", self.storage_home),
+            ("Участники", self.members_home),
+            ("Настройки", self.settings_home),
+        ):
+            page.setProperty("navigationTitle", title)
+            button = ActionButton(title)
+            button.setCheckable(True)
+            button.setMinimumHeight(44)
+            button.setStyleSheet(
+                "QPushButton:checked { color: #bdf46a; background: #263322; border-color: #bdf46a; }"
+            )
+            button.clicked.connect(lambda _checked=False, target=page: self._show_page(target))
+            self._primary_navigation[page] = button
+            navigation.addWidget(button)
+        self.quick_navigation.hide()
+        navigation.addStretch()
+        layout.addLayout(navigation)
 
     def _connect_pages(self) -> None:
         self.dashboard_page.setup_requested.connect(self.open_setup)
+        self.dashboard_page.start_panel.setup_requested.connect(self.open_start_wizard)
+        self.dashboard_page.start_panel.account_requested.connect(self.create_simple_account)
+        self.dashboard_page.start_panel.invite_requested.connect(self.invite_network_member)
+        self.dashboard_page.start_panel.accounts_requested.connect(self.open_accounts_page)
+        self.dashboard_page.start_panel.devices_requested.connect(self.open_new_devices)
+        self.dashboard_page.start_panel.portal_requested.connect(self.open_portal_settings)
+        self.dashboard_page.start_panel.identity_requested.connect(self.open_identity_setup)
         self.dashboard_page.remind_later_requested.connect(self.hide_setup_reminder)
         self.dashboard_page.traffic_period_changed.connect(self._set_traffic_period)
         self.dashboard_page.connection_check_requested.connect(self._show_connection_check)
-        self.dashboard_page.transfers_requested.connect(lambda: self._show_page(self.transfers_page))
+        self.dashboard_page.transfers_requested.connect(
+            lambda: self._show_page(self.transfers_page)
+        )
         self.dashboard_page.web_open_requested.connect(
             lambda: self.connection_page.panel.web_open.click()
         )
@@ -396,17 +516,13 @@ class MainWindow(QMainWindow):
         self.control_page.ssh_enable_requested.connect(self.enable_windows_ssh)
         self.control_page.ssh_disable_requested.connect(self.disable_windows_ssh)
         self.control_page.open_updates_requested.connect(lambda: self._show_page(self.update_page))
-        self.control_page.open_network_settings_requested.connect(
-            lambda: self._show_page(self.settings_page)
-        )
+        self.control_page.open_network_settings_requested.connect(self._open_network_settings)
         self.control_page.integration_test_requested.connect(self.test_integration)
         self.control_page.wake_on_lan_requested.connect(self.send_wake_on_lan)
         self.help_page.navigate_requested.connect(self.navigate_to_route)
         self.settings_page.save_requested.connect(self.save_general_settings)
         self.settings_page.advanced_mode_changed.connect(self.save_advanced_mode)
         self.settings_page.refresh_requested.connect(self.refresh_disks)
-        self.settings_page.core_start_requested.connect(self.start_core)
-        self.settings_page.core_stop_requested.connect(self.stop_core)
         self.settings_page.core_refresh_requested.connect(self.refresh_core)
         self.settings_page.dynamic_target_requested.connect(self.select_pairing_user)
         self.settings_page.add_user_requested.connect(self.add_user)
@@ -468,9 +584,7 @@ class MainWindow(QMainWindow):
             health = self.core_client.health()
         except (CoreApiError, CoreUnavailable):
             health = None
-        lines = [
-            "Локальный API: отвечает" if health is not None else "Локальный API: нет ответа"
-        ]
+        lines = ["Локальный API: отвечает" if health is not None else "Локальный API: нет ответа"]
         cloudflare = (health or {}).get("cloudflare") or {}
         if health is None:
             lines.append("Публичный HTTPS: не проверен")
@@ -511,6 +625,8 @@ class MainWindow(QMainWindow):
             return False
 
     def _show_page(self, page: QWidget) -> None:
+        if page is self.dashboard_page:
+            page = self.overview_page
         changed = (
             self.screens.currentWidget() is not self.workspace
             or self.stack.currentWidget() is not page
@@ -519,12 +635,16 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         if changed and self.isVisible() and QApplication.isEffectEnabled(Qt.UIEffect.UI_FadeMenu):
             self.page_transition.stop()
-            self.page_opacity.setOpacity(0.72)
+            self.page_opacity.setOpacity(0.60)
             self.page_opacity.setEnabled(True)
             self.page_transition.start()
         for action, target in zip(self._nav_actions, self._nav_pages, strict=True):
             action.setChecked(target is page)
-        self.quick_navigation.set_current_section(page.property("navigationTitle"))
+        for target, button in self._primary_navigation.items():
+            button.setChecked(target is page)
+        self.quick_navigation.setAccessibleDescription(
+            f"Текущий раздел: {page.property('navigationTitle')}"
+        )
         if self._startup_needs_refresh:
             self._startup_needs_refresh = False
             QTimer.singleShot(0, self.refresh_core)
@@ -532,6 +652,128 @@ class MainWindow(QMainWindow):
     def _open_system_section(self, route: str) -> None:
         self.control_page.open_tab(route)
         self._show_page(self.control_page)
+
+    def create_simple_account(self) -> None:
+        if not self.core_health:
+            QMessageBox.information(
+                self, "Сервер ещё запускается", "Дождитесь статуса «Работает» и повторите."
+            )
+            return
+        dialog = AccountDialog(self.core_client, self.core_users, self)
+        dialog.exec()
+        if dialog.created:
+            self.refresh_core()
+
+    def open_accounts_page(self) -> None:
+        self.connection_page.panel._toggle_users(True)
+        self._show_page(self.connection_page)
+
+    def open_portal_settings(self):
+        if not self.core_health:
+            return
+        from cloud_storage.deployment import CLOUD_ORIGIN
+
+        origin = (
+            self.core_client.config.cloudflare_public_url
+            or self.core_client.config.remote_public_url
+            or CLOUD_ORIGIN
+        )
+        try:
+            PortalSettingsDialog(self.core_client, origin, self).exec()
+        except Exception as error:
+            QMessageBox.warning(self, "Сайт недоступен", str(error))
+
+    def open_identity_setup(self):
+        from cloud_storage.ui.identity_setup import IdentitySetupDialog
+
+        if not self.core_health:
+            QMessageBox.warning(self, "Сервер недоступен", "Сначала запустите службу сервера.")
+            return
+        IdentitySetupDialog(self.core_client, self).exec()
+        self.refresh_core()
+
+    def open_identity_account(self):
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + "/account/#view=account"))
+
+    def open_identity_files(self):
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + "/account/"))
+
+    def open_identity_members(self):
+        if not getattr(self, "core_identity", {}).get("enabled"):
+            self.open_identity_setup()
+            return
+        from urllib.parse import urlencode
+
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+
+        QDesktopServices.openUrl(
+            QUrl(
+                IDENTITY_ORIGIN
+                + "/account/#"
+                + urlencode({"view": "members", "server": self.core_identity["server_id"]})
+            )
+        )
+
+    def open_advanced_settings(self):
+        menu = QMenu(self)
+        for label, page in [
+            ("Обслуживание и резервные копии", self.settings_page),
+            ("Прежние подключения", self.connection_page),
+            ("Системный сетевой диск", self.network_share_page),
+            ("Диагностика и система", self.control_page),
+            ("Помощь", self.help_page),
+        ]:
+            menu.addAction(label, lambda checked=False, target=page: self._show_page(target))
+        menu.exec(self.mapToGlobal(self.rect().center()))
+
+    def open_new_devices(self):
+        if not self.core_health:
+            return
+        DevicesDialog(self.core_client, self.core_devices, self).exec()
+        self.refresh_core()
+
+    def open_start_wizard(self) -> None:
+        self._open_start_wizard(False)
+
+    def invite_network_member(self) -> None:
+        self._open_start_wizard(True)
+
+    def _open_start_wizard(self, invitation_only: bool) -> None:
+        if not self.core_health:
+            QMessageBox.information(
+                self, "Сервер ещё запускается", "Дождитесь статуса «Работает» и повторите."
+            )
+            return
+        internet = any(
+            isinstance(self.core_tunnels.get(provider), dict)
+            and self.core_tunnels[provider].get("state") == "online"
+            for provider in ("cloudflare", "zrok")
+        )
+        internet = internet or bool(
+            self.core_client.config.remote_enabled and self.core_client.config.remote_public_url
+        )
+        dialog = NetworkSetupDialog(
+            self.core_client,
+            self.core_users,
+            self.settings.server_name,
+            self.core_network,
+            internet,
+            self._open_network_settings,
+            self,
+            storage_ready=self.core_storage_readiness.get("ready"),
+        )
+        if invitation_only and self.core_network.get("configured"):
+            dialog.show_step(2)
+        dialog.exec()
+        self.refresh_core()
+
+    def _open_network_settings(self) -> None:
+        self.settings_page.show_section("Сеть")
+        self._show_page(self.settings_page)
 
     def open_container_manager(self) -> None:
         if getattr(sys, "frozen", False):
@@ -596,9 +838,7 @@ class MainWindow(QMainWindow):
         self._refresh_pages()
 
     def _apply_discovered_disks(self, discovered: list[DiskSnapshot]) -> None:
-        discovered = [
-            disk for disk in discovered if disk.id not in self.settings.removed_disk_ids
-        ]
+        discovered = [disk for disk in discovered if disk.id not in self.settings.removed_disk_ids]
         self._reconcile_disk_identities(discovered)
         new_ids = [item.id for item in discovered if item.id not in self.settings.known_disk_ids]
         if new_ids:
@@ -654,6 +894,16 @@ class MainWindow(QMainWindow):
             self.store.save(self.settings)
 
     def _refresh_pages(self) -> None:
+        self.overview_page.update_state(
+            self.settings.server_name,
+            self.core_health,
+            self.core_storage_readiness,
+            getattr(self, "core_identity", {}),
+        )
+        self.storage_home.update_state(self.core_storage_readiness)
+        self.dashboard_page.start_panel.set_state(
+            self.core_users, bool(self.core_health), self.core_network, self.core_devices
+        )
         events = self.audit.recent()
         if self._pairing_user_id and not any(
             user.get("id") == self._pairing_user_id and user.get("enabled", True)
@@ -669,7 +919,7 @@ class MainWindow(QMainWindow):
                     and dynamic_pairing.get("user_id") != self._pairing_user_id
                 ):
                     dynamic_pairing = {
-                        "error": "Для кода выбранного пользователя обновите ядро сервера."
+                        "error": "Для кода выбранного пользователя обновите приложение на сервере."
                     }
             except CoreApiError as exc:
                 dynamic_pairing = {"error": exc.detail}
@@ -695,10 +945,8 @@ class MainWindow(QMainWindow):
             not self.settings.setup_complete and not self._setup_banner_hidden
         )
         self.dashboard_page.set_storage_readiness(
-            self.core_storage_readiness, online=self.core_health is not None,
-        )
-        self.dashboard_page.set_active_transfers(
-            self.core_transfers, online=self.core_health is not None,
+            self.core_storage_readiness,
+            online=self.core_health is not None,
         )
         self.disks_page.update_data(
             self.disks,
@@ -714,7 +962,7 @@ class MainWindow(QMainWindow):
         )
         self.connection_page.panel.set_dynamic_code(dynamic_pairing)
         self.dashboard_page.set_web_address(self.connection_page.panel.web_address.text())
-        self.settings_page.load_settings(self.settings, str(self.store.path))
+        self.settings_page.load_settings(self.settings, str(self.store.path), preserve_edits=True)
         self.settings_page.update_core_data(
             self.core_health,
             self.core_summary,
@@ -737,16 +985,22 @@ class MainWindow(QMainWindow):
         )
         if self.settings_page.connection_panel is not None:
             self.settings_page.connection_panel.set_dynamic_code(dynamic_pairing)
-        self.transfers_page.update_data(self.core_transfers, online=self.core_health is not None)
+        self._refresh_transfer_widgets()
         self.control_page.update_data(self.core_control, online=self.core_health is not None)
         unconfigured = sum(
             item.available
             and self.settings.configuration_for(item.id).role == DiskRole.UNCONFIGURED
             for item in self.disks
         )
-        self._nav_actions[2].setText(
-            f"Диски · {unconfigured}" if unconfigured else "Диски"
-        )
+        disk_label = f"Диски · {unconfigured}" if unconfigured else "Диски"
+        self._nav_actions[2].setText(disk_label)
+        if self.disks_page in self._primary_navigation:
+            self._primary_navigation[self.disks_page].setText(disk_label)
+
+    def _refresh_transfer_widgets(self) -> None:
+        online = self.core_health is not None
+        self.dashboard_page.set_active_transfers(self.core_transfers, online=online)
+        self.transfers_page.update_data(self.core_transfers, online=online)
         counts = self.core_transfers.get("counts", {})
         inbound_active = int(counts.get("inbound_active", 0))
         outbound_active = int(counts.get("outbound_active", 0))
@@ -756,11 +1010,10 @@ class MainWindow(QMainWindow):
         )
         active_transfer_count = inbound_active + outbound_active
         if transfer_button_index >= 0:
-            self._nav_actions[transfer_button_index].setText(
-                f"Передачи · {active_transfer_count}"
-                if active_transfer_count
-                else "Передачи"
-            )
+            label = f"Передачи · {active_transfer_count}" if active_transfer_count else "Передачи"
+            self._nav_actions[transfer_button_index].setText(label)
+            if self.transfers_page in self._primary_navigation:
+                self._primary_navigation[self.transfers_page].setText(label)
 
     def _refresh_core_state(self) -> None:
         self.core_health = self.core_client.try_health()
@@ -772,6 +1025,7 @@ class MainWindow(QMainWindow):
         self.core_audit = []
         self.core_storage_roots = []
         self.core_storage_readiness = {}
+        self.core_identity = {}
         self.core_maintenance_jobs = []
         self.core_backup_jobs = []
         self.core_restore_jobs = []
@@ -792,36 +1046,47 @@ class MainWindow(QMainWindow):
         self.core_server_mode = {"mode": "normal", "reason": "", "changed_at": ""}
         if not self.core_health:
             return
-        try:
-            self.core_summary = self.core_client.summary()
-            self.core_traffic = self.core_client.traffic(self.traffic_period)
-            self.core_users = self.core_client.list_users()
-            self.core_spaces = self.core_client.list_spaces_admin()
-            self.core_devices = self.core_client.list_devices()
-            self.core_audit = self.core_client.list_audit(100)
-            self.core_storage_roots = self.core_client.list_storage_roots()
-            self.core_maintenance_jobs = self.core_client.list_maintenance_jobs()
-            self.core_backup_jobs = self.core_client.list_backups()
-            self.core_restore_jobs = self.core_client.list_restores()
-            self.core_backup_automation = self.core_client.backup_automation()
-            self.core_mirror_state = self.core_client.mirror_status()
-            self.core_diagnostics = self.core_client.diagnostics()
-            self.core_tunnels = self.core_client.tunnels()
-            self.core_automation = self.core_client.automation()
-            self.core_notifications = self.core_client.list_notifications(limit=100)
-            self.core_integrations = self.core_client.integrations()
-            self.core_control = self.core_client.control_center()
-            self.core_transfers = self.core_client.transfers(limit=100)
-            self.core_server_mode = self.core_client.server_mode()
-        except (CoreApiError, CoreUnavailable) as exc:
+        client = self.core_client
+        reads = (
+            ("core_summary", client.summary),
+            ("core_traffic", lambda: client.traffic(self.traffic_period)),
+            ("core_users", client.list_users),
+            ("core_network", lambda: getattr(client, "private_network", lambda: {})()),
+            ("core_spaces", client.list_spaces_admin),
+            ("core_devices", client.list_devices),
+            ("core_audit", lambda: client.list_audit(100)),
+            ("core_storage_roots", client.list_storage_roots),
+            ("core_maintenance_jobs", client.list_maintenance_jobs),
+            ("core_backup_jobs", client.list_backups),
+            ("core_restore_jobs", client.list_restores),
+            ("core_backup_automation", client.backup_automation),
+            ("core_mirror_state", client.mirror_status),
+            ("core_diagnostics", client.diagnostics),
+            ("core_tunnels", client.tunnels),
+            ("core_automation", client.automation),
+            ("core_notifications", lambda: client.list_notifications(limit=100)),
+            ("core_integrations", client.integrations),
+            ("core_control", client.control_center),
+            ("core_transfers", lambda: client.transfers(limit=100)),
+            ("core_server_mode", client.server_mode),
+            ("core_storage_readiness", client.storage_readiness),
+            ("core_identity", client.identity_status),
+        )
+        unavailable = []
+        for field, read in reads:
+            try:
+                setattr(self, field, read())
+            except CoreApiError:
+                unavailable.append(field)
+            except CoreUnavailable:
+                unavailable.append(field)
+                break
+        if unavailable:
             self.audit.record(
-                "core.read.failed", f"Не удалось прочитать состояние ядра: {exc}", "warning"
+                "core.read.failed",
+                "Часть данных сервера недоступна: " + ", ".join(unavailable),
+                "warning",
             )
-        try:
-            self.core_storage_readiness = self.core_client.storage_readiness()
-        except (CoreApiError, CoreUnavailable):
-            # An older Core may lack this endpoint; other pages keep working.
-            self.core_storage_readiness = {}
 
     def refresh_core(self) -> None:
         self._refresh_core_state()
@@ -854,12 +1119,29 @@ class MainWindow(QMainWindow):
         task.signals.finished.connect(self._health_poll_finished)
         QThreadPool.globalInstance().start(task)
 
-    def _apply_polled_health(self, health: object) -> None:
+    def _apply_polled_health(self, health: object, transfers: object) -> None:
+        if self._health_task is not None and self._health_task.client is not self.core_client:
+            return
         was_online = self.core_health is not None
         now_online = isinstance(health, dict)
         if was_online == now_online:
             if now_online:
                 self.core_health = health
+                if isinstance(health.get("identity"), dict):
+                    self.core_identity = health["identity"]
+                    self.core_storage_readiness = self.core_identity.get(
+                        "storage", self.core_storage_readiness
+                    )
+                    self.overview_page.update_state(
+                        self.settings.server_name,
+                        health,
+                        self.core_storage_readiness,
+                        self.core_identity,
+                    )
+                    self.storage_home.update_state(self.core_storage_readiness)
+                if isinstance(transfers, dict) and transfers != self.core_transfers:
+                    self.core_transfers = transfers
+                    self._refresh_transfer_widgets()
             return
         # A state transition is rare and deserves one complete refresh so every page agrees.
         self.refresh_core()
@@ -867,49 +1149,9 @@ class MainWindow(QMainWindow):
     def _health_poll_finished(self) -> None:
         self._health_task = None
 
-    def start_core(self) -> None:
-        try:
-            health = self.core_supervisor.start()
-        except (CoreApiError, CoreUnavailable, OSError) as exc:
-            self.audit.record("core.start.failed", f"Ядро не запущено: {exc}", "error")
-            QMessageBox.critical(
-                self,
-                "Ядро не запущено",
-                f"{exc}\n\nПодробный журнал: {self.core_client.config.log_path}",
-            )
-            return
-        self.audit.record("core.started", f"Серверное ядро {health.get('version', '')} запущено")
-        self.core_health = health
-        self._sync_storage_roots(show_errors=True)
-        self.refresh_core()
-
-    def stop_core(self) -> None:
-        response = QMessageBox.question(
-            self,
-            "Остановить серверное ядро?",
-            "Новые подключения и файловые операции станут недоступны. Файлы и настройки "
-            "останутся на месте.",
-        )
-        if response != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            stopped = self.core_supervisor.stop()
-        except (CoreApiError, CoreUnavailable, OSError) as exc:
-            QMessageBox.warning(self, "Не удалось остановить ядро", str(exc))
-            return
-        if not stopped:
-            QMessageBox.warning(
-                self,
-                "Ядро ещё работает",
-                "Безопасное завершение не закончилось вовремя. Принудительная остановка не выполнялась.",
-            )
-            return
-        self.audit.record("core.stopped", "Серверное ядро безопасно остановлено")
-        self.refresh_core()
-
     def add_user(self) -> None:
         if not self.core_health:
-            QMessageBox.information(self, "Ядро выключено", "Сначала запустите серверное ядро.")
+            self.statusBar().showMessage("Хранилище пока недоступно. Повторите чуть позже.", 6000)
             return
         dialog = CreateUserDialog(self.core_spaces, self)
         if not dialog.exec():
@@ -950,7 +1192,7 @@ class MainWindow(QMainWindow):
 
     def create_space(self) -> None:
         if not self.core_health:
-            QMessageBox.information(self, "Ядро выключено", "Сначала запустите серверное ядро.")
+            self.statusBar().showMessage("Хранилище пока недоступно. Повторите чуть позже.", 6000)
             return
         dialog = SpaceDialog(self.core_storage_roots, parent=self)
         if not dialog.exec():
@@ -2084,7 +2326,7 @@ class MainWindow(QMainWindow):
 
     def export_support_bundle(self) -> None:
         if not self.core_health:
-            QMessageBox.information(self, "Ядро выключено", "Сначала запустите серверное ядро.")
+            self.statusBar().showMessage("Хранилище пока недоступно. Повторите чуть позже.", 6000)
             return
         suggested = (
             Path.home()
@@ -2624,9 +2866,13 @@ class MainWindow(QMainWindow):
                 "Сначала включите удалённый HTTPS-вход или zrok, затем разрешайте подключение по коду.",
             )
             return
+        previous_config = self.core_client.config
         try:
-            replace(
-                self.core_client.config,
+            next_config = replace(
+                previous_config,
+                server_name=values["server_name"],
+                lan_enabled=values["lan_enabled"],
+                lan_port=values["lan_port"],
                 remote_enabled=values["remote_enabled"],
                 remote_port=values["remote_port"],
                 remote_public_url=values["remote_public_url"],
@@ -2663,100 +2909,101 @@ class MainWindow(QMainWindow):
             )
             if response != QMessageBox.StandardButton.Yes:
                 return
-        if values["lan_port"] == self.core_client.config.port:
-            QMessageBox.warning(
-                self,
-                "Неверный HTTPS-порт",
-                "Порт локальной сети должен отличаться от локального административного порта.",
+        network_changed = next_config != previous_config
+        core_was_running = self.core_health is not None
+        if network_changed and core_was_running and not self._can_auto_update_server():
+            self.statusBar().showMessage(
+                "Сетевые настройки пока не применены. Дождитесь окончания передач "
+                "и проверьте доступность хранилища.",
+                10000,
             )
             return
-        network_changed = (
-            self.settings.server_name != values["server_name"]
-            or self.settings.lan_enabled != values["lan_enabled"]
-            or self.settings.lan_port != values["lan_port"]
-            or self.settings.remote_enabled != values["remote_enabled"]
-            or self.settings.remote_port != values["remote_port"]
-            or self.settings.remote_public_url != values["remote_public_url"]
-            or self.settings.remote_pairing_enabled != values["remote_pairing_enabled"]
-            or self.settings.zrok_enabled != values["zrok_enabled"]
-            or self.settings.zrok_port != values["zrok_port"]
-            or self.settings.zrok_executable != values["zrok_executable"]
-            or self.settings.zrok_share_name != values["zrok_share_name"]
-            or self.settings.cloudflare_enabled != values["cloudflare_enabled"]
-            or self.settings.cloudflare_port != values["cloudflare_port"]
-            or self.settings.cloudflare_executable != values["cloudflare_executable"]
-            or self.settings.cloudflare_public_url != values["cloudflare_public_url"]
+        saved = replace(
+            self.settings,
+            **{
+                name: values[name]
+                for name in (
+                    "server_name",
+                    "notifications_enabled",
+                    "refresh_interval_seconds",
+                    "advanced_mode",
+                    "lan_enabled",
+                    "lan_port",
+                    "remote_enabled",
+                    "remote_port",
+                    "remote_public_url",
+                    "remote_pairing_enabled",
+                    "zrok_enabled",
+                    "zrok_port",
+                    "zrok_executable",
+                    "zrok_share_name",
+                    "cloudflare_enabled",
+                    "cloudflare_port",
+                    "cloudflare_executable",
+                    "cloudflare_public_url",
+                )
+            },
+            disk_defaults=DiskConfiguration.from_dict(values["disk_defaults"]),
         )
-        core_was_running = self.core_health is not None
+        if network_changed:
+            try:
+                next_config.persist()
+            except OSError as exc:
+                self.audit.record("storage.settings.failed", str(exc), "warning")
+                self.statusBar().showMessage(
+                    "Не удалось записать сетевые настройки. Проверьте права доступа.",
+                    10000,
+                )
+                return
         if network_changed and core_was_running:
             try:
                 stopped = self.core_supervisor.stop()
+                if not stopped:
+                    raise CoreUnavailable("Сервер ещё завершает операции.")
             except (CoreApiError, CoreUnavailable, OSError) as exc:
-                QMessageBox.warning(
-                    self,
-                    "Настройки сети не применены",
-                    f"Не удалось безопасно остановить ядро: {exc}",
-                )
-                return
-            if not stopped:
-                QMessageBox.warning(
-                    self,
-                    "Настройки сети не применены",
-                    "Ядро не остановилось вовремя. Повторите попытку после проверки его состояния.",
-                )
-                return
-        self.settings.server_name = values["server_name"]
-        self.settings.notifications_enabled = values["notifications_enabled"]
-        self.settings.refresh_interval_seconds = values["refresh_interval_seconds"]
-        self.settings.advanced_mode = values["advanced_mode"]
-        self.settings.lan_enabled = values["lan_enabled"]
-        self.settings.lan_port = values["lan_port"]
-        self.settings.remote_enabled = values["remote_enabled"]
-        self.settings.remote_port = values["remote_port"]
-        self.settings.remote_public_url = values["remote_public_url"]
-        self.settings.remote_pairing_enabled = values["remote_pairing_enabled"]
-        self.settings.zrok_enabled = values["zrok_enabled"]
-        self.settings.zrok_port = values["zrok_port"]
-        self.settings.zrok_executable = values["zrok_executable"]
-        self.settings.zrok_share_name = values["zrok_share_name"]
-        self.settings.cloudflare_enabled = values["cloudflare_enabled"]
-        self.settings.cloudflare_port = values["cloudflare_port"]
-        self.settings.cloudflare_executable = values["cloudflare_executable"]
-        self.settings.cloudflare_public_url = values["cloudflare_public_url"]
-        self.settings.disk_defaults = DiskConfiguration.from_dict(values["disk_defaults"])
-        self.store.save(self.settings)
-        self.settings_page.mark_settings_saved()
-        if network_changed:
-            self.core_client = CoreClient(
-                replace(
-                    self.core_client.config,
-                    lan_enabled=self.settings.lan_enabled,
-                    lan_port=self.settings.lan_port,
-                    remote_enabled=self.settings.remote_enabled,
-                    remote_port=self.settings.remote_port,
-                    remote_public_url=self.settings.remote_public_url,
-                    remote_pairing_enabled=self.settings.remote_pairing_enabled,
-                    zrok_enabled=self.settings.zrok_enabled,
-                    zrok_port=self.settings.zrok_port,
-                    zrok_executable=self.settings.zrok_executable,
-                    zrok_share_name=self.settings.zrok_share_name,
-                    cloudflare_enabled=self.settings.cloudflare_enabled,
-                    cloudflare_port=self.settings.cloudflare_port,
-                    cloudflare_executable=self.settings.cloudflare_executable,
-                    cloudflare_public_url=self.settings.cloudflare_public_url,
-                    server_name=self.settings.server_name,
-                )
-            )
-            self.core_supervisor = CoreSupervisor(self.core_client)
-            if core_was_running:
+                self.audit.record("storage.stop.failed", str(exc), "warning")
                 try:
-                    self.core_health = self.core_supervisor.start()
-                except CoreUnavailable as exc:
-                    QMessageBox.warning(
-                        self,
-                        "Ядро не перезапущено",
-                        f"Настройки сохранены, но ядро не запустилось: {exc}",
-                    )
+                    previous_config.persist()
+                except OSError as recovery_error:
+                    self.audit.record("storage.recovery.failed", str(recovery_error), "error")
+                self.statusBar().showMessage(
+                    "Сетевые настройки не применены. Проверьте состояние хранилища.",
+                    10000,
+                )
+                return
+            self.core_health = None
+        if network_changed:
+            new_client = CoreClient(next_config)
+            new_supervisor = CoreSupervisor(new_client)
+        try:
+            if network_changed and core_was_running:
+                self.core_health = new_supervisor.start()
+            self.store.save(saved)
+        except (CoreApiError, CoreUnavailable, OSError) as exc:
+            self.audit.record("storage.settings.failed", str(exc), "warning")
+            if network_changed:
+                try:
+                    previous_config.persist()
+                    if core_was_running:
+                        if not new_supervisor.stop():
+                            raise CoreUnavailable("Сервер не завершил применение настроек.")
+                        self.core_health = self.core_supervisor.start()
+                except (CoreApiError, CoreUnavailable, OSError) as recovery_error:
+                    self.core_health = None
+                    self.audit.record("storage.recovery.failed", str(recovery_error), "error")
+            message = (
+                "Настройки не применены. Сервер работает с прежними настройками."
+                if self.core_health
+                else "Настройки не применены. Проверьте доступность сервера."
+            )
+            self.statusBar().showMessage(message, 10000)
+            self._refresh_pages()
+            return
+        self.settings = saved
+        if network_changed:
+            self.core_client = new_client
+            self.core_supervisor = new_supervisor
+        self.settings_page.mark_settings_saved()
         self.audit.record("settings.saved", "Общие настройки Server Manager сохранены")
         self._reset_refresh_timer()
         self._refresh_pages()

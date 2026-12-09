@@ -1,4 +1,7 @@
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, Linking, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { IDENTITY_ORIGIN } from '../identity';
+import { documentsStatus, openDocuments, type DocumentsStatus } from '../documents';
 
 import { Button, Card, Field, Notice, Screen, Title } from '../components/Ui';
 import { colors, spacing } from '../theme';
@@ -27,8 +30,8 @@ function SettingSwitch({
         disabled={disabled}
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: colors.border, true: colors.redDark }}
-        thumbColor={value ? colors.red : colors.muted}
+        trackColor={{ false: colors.border, true: '#47622c' }}
+        thumbColor={value ? colors.accent : colors.muted}
       />
     </View>
   );
@@ -36,6 +39,7 @@ function SettingSwitch({
 
 export function SettingsScreen({
   profile,
+  unified = false,
   spaces,
   photoBackup,
   photoBusy,
@@ -45,8 +49,10 @@ export function SettingsScreen({
   onResetPhotoIndex,
   onLockInternet,
   onForget,
+  onSelectServer,
 }: {
   profile: ConnectionProfile;
+  unified?: boolean;
   spaces: SpaceRecord[];
   photoBackup: PhotoBackupSettings;
   photoBusy: boolean;
@@ -56,7 +62,24 @@ export function SettingsScreen({
   onResetPhotoIndex: () => void;
   onLockInternet: () => void;
   onForget: () => void;
+  onSelectServer?: () => void;
 }) {
+  const [documents, setDocuments] = useState<DocumentsStatus>({ pending: 0, interrupted: 0, error: '' });
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { void documentsStatus().then(value => { if (active) setDocuments(value); }).catch(() => {}); };
+    refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  const retryDocuments = () => {
+    const retry = () => { void documentsStatus(true).then(setDocuments).catch(() => {}); };
+    if (documents.interrupted > 0) {
+      Alert.alert('Отправить прерванные записи?',
+        'Приложение, которое сохраняло файл, завершилось до закрытия записи. Локальные копии сохранены, но могут быть неполными. Отправить их в облако?',
+        [{ text: 'Отмена', style: 'cancel' }, { text: 'Отправить копии', onPress: retry }]);
+    } else retry();
+  };
   return (
     <Screen>
       <Title subtitle="Подключение, фотокопирование и безопасность">Настройки</Title>
@@ -64,12 +87,33 @@ export function SettingsScreen({
         <Text style={styles.label}>СЕРВЕР</Text>
         <Text style={styles.value}>{profile.serverName}</Text>
         <Text style={styles.muted}>{profile.serverUrl}</Text>
+        {onSelectServer ? <Button title="Выбрать другой сервер" secondary onPress={onSelectServer} /> : null}
         <Text style={styles.label}>ПОЛЬЗОВАТЕЛЬ</Text>
         <Text style={styles.value}>@{profile.username}</Text>
         <Text style={styles.label}>УСТРОЙСТВО</Text>
         <Text style={styles.value}>{profile.deviceName}</Text>
-        <Text style={styles.trusted}>● Подтверждено администратором</Text>
+        <Text style={styles.trusted}>{unified ? '● Вход подтверждён' : '● Подтверждено администратором'}</Text>
       </Card>
+
+      {Platform.OS === 'android' ? (
+        <Card>
+          <Text style={styles.section}>Облако в проводнике</Text>
+          <Text style={styles.muted}>
+            Выберите Cloud Storage в системном приложении «Файлы». Сохранённый файл отправится
+            после закрытия записи. До подтверждения сервером копия остаётся на телефоне.
+          </Text>
+          <Button title="Открыть облако в проводнике" onPress={() => {
+            void openDocuments().catch(error => Alert.alert('Открыть облако', error instanceof Error ? error.message : 'Проводник недоступен.'));
+          }} />
+          <Text style={styles.muted}>Если появится выбор приложения, выберите «Файлы».</Text>
+          <Text style={styles.value}>
+            {documents.pending > 0 ? `Ожидают отправки: ${documents.pending}` : 'Нет ожидающих отправок'}
+          </Text>
+          {documents.interrupted > 0 ? <Notice tone="red">Прерванных записей: {documents.interrupted}. Локальные копии сохранены.</Notice> : null}
+          {documents.error ? <Notice tone="red">{documents.error}</Notice> : null}
+          {documents.pending > 0 || documents.interrupted > 0 ? <Button title="Повторить отправку" onPress={retryDocuments} secondary /> : null}
+        </Card>
+      ) : null}
 
       <Card>
         <Text style={styles.section}>Фото с телефона</Text>
@@ -159,20 +203,23 @@ export function SettingsScreen({
       </Card>
 
       <Notice tone="green">
-        Пароль не хранится. Токен устройства и 24-часовая интернет-сессия лежат в защищённом
-        системном хранилище телефона.
+        {unified ? 'Пароль не хранится. Данные входа защищены системным хранилищем телефона.' : 'Пароль не хранится. Токен устройства и 24-часовая интернет-сессия лежат в защищённом системном хранилище телефона.'}
       </Notice>
-      <Card>
+      {unified ? <Card>
+        <Text style={styles.section}>Единый аккаунт</Text>
+        <Text style={styles.muted}>Email, пароль, защита входа и список устройств доступны в личном кабинете.</Text>
+        <Button title="Открыть личный кабинет" onPress={() => { void Linking.openURL(IDENTITY_ORIGIN + '/account/#view=account'); }} />
+      </Card> : <Card>
         <Text style={styles.section}>Интернет-сессия</Text>
         <Text style={styles.muted}>
           Можно удалить только временную zrok-сессию и оставить телефон подтверждённым.
         </Text>
         <Button title="Заблокировать интернет-сессию" onPress={onLockInternet} secondary />
-      </Card>
+      </Card>}
       <Card>
         <Text style={styles.section}>Отключение</Text>
         <Text style={styles.muted}>
-          После удаления локального токена снова потребуются вход и подтверждение в Server Manager.
+          {unified ? 'Подключение будет удалено с телефона. Сервер можно снова выбрать в едином аккаунте.' : 'После удаления локального токена снова потребуются вход и подтверждение в Server Manager.'}
         </Text>
         <Button title="Забыть сервер на телефоне" onPress={onForget} danger />
       </Card>
@@ -199,6 +246,6 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 14,
   },
-  spacePillActive: { backgroundColor: colors.red, borderColor: colors.red },
+  spacePillActive: { backgroundColor: '#263322', borderColor: colors.accent },
   spaceText: { color: colors.text, fontWeight: '700' },
 });

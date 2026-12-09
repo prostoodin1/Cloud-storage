@@ -1,0 +1,27 @@
+// Scope the compiler workaround to the Expo module that crashes while reading
+// precompiled headers in the Windows NDK r27 toolchain.
+gradle.beforeProject { project ->
+    project.plugins.withId('com.android.application') {
+        if (System.getProperty('os.name').toLowerCase().contains('windows')) {
+            // Keep generated SVG JNI object paths below Windows/Ninja limits.
+            def cacheKey = Integer.toHexString(project.rootDir.absolutePath.hashCode())
+            project.extensions.getByName('android').externalNativeBuild.cmake.buildStagingDirectory =
+                new File(System.getProperty('user.home'), '.codex/android-native/' + cacheKey)
+            project.extensions.getByName('android').defaultConfig.externalNativeBuild.cmake.arguments.add(
+                '-DCMAKE_OBJECT_PATH_MAX=250'
+            )
+        }
+    }
+    project.plugins.withId('com.facebook.react') {
+        if (project.name == 'app') {
+            project.extensions.getByName('react').extraPackagerArgs.addAll(['--max-workers', '2'])
+        }
+    }
+    project.plugins.withId('com.android.library') {
+        if (project.name == 'expo-modules-core') {
+            project.extensions.getByName('android').defaultConfig.externalNativeBuild.cmake.arguments.add(
+                '-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON'
+            )
+        }
+    }
+}

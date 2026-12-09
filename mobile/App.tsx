@@ -6,12 +6,18 @@ import * as Sharing from 'expo-sharing';
 import { StatusBar } from 'expo-status-bar';
 
 import { ApiError, CloudApi } from './src/api';
+import { connectDocuments } from './src/documents';
 import { ensureBackgroundTransfersRegistered } from './src/background';
 import { queuePhotoBackupBatch } from './src/photoBackup';
 import { PreviewApp } from './src/PreviewApp';
 import { TabBar, type MainTab } from './src/components/TabBar';
 import { Brand, Screen } from './src/components/Ui';
 import { FilesScreen, type UploadAsset } from './src/screens/FilesScreen';
+import { ServersScreen } from './src/screens/ServersScreen';
+import { IdentityScreen } from './src/screens/IdentityScreen';
+import { clearPendingRegistration, type DirectoryServer } from './src/network';
+import { rememberAccount, restoreAccount, forgetAccount } from './src/rememberedAccounts';
+import { mergeTransferRecords } from './src/transferLease';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { PendingScreen } from './src/screens/PendingScreen';
 import { RemoteUnlockScreen } from './src/screens/RemoteUnlockScreen';
@@ -51,7 +57,7 @@ import type {
   TransferRecord,
 } from './src/types';
 
-type Stage = 'boot' | 'login' | 'pending' | 'unlock' | 'main';
+type Stage = 'boot' | 'servers' | 'login' | 'pending' | 'unlock' | 'main';
 type MobileVariant = 'client' | 'manager';
 
 const mobileVariant: MobileVariant =
@@ -74,8 +80,17 @@ function MainApp() {
   const persisted = useMemo(() => loadState(), []);
   const [stage, setStage] = useState<Stage>('boot');
   const [connection, setConnection] = useState<ConnectionProfile | null>(persisted.connection);
+  const [legacyIdentity, setLegacyIdentity] = useState(false);
+  const [selectedServer, setSelectedServer] = useState<DirectoryServer | undefined>();
+  const [signupInvitation, setSignupInvitation] = useState('');
   const [deviceToken, setDeviceToken] = useState('');
   const [remoteSession, setRemoteSession] = useState('');
+  useEffect(() => {
+    if (stage === 'boot') return;
+    void connectDocuments(connection, deviceToken, remoteSession).catch(() => {
+      setConnectionError('Не удалось подключить облако к системному проводнику.');
+    });
+  }, [stage, connection, deviceToken, remoteSession]);
   const [transfers, setTransfers] = useState<TransferRecord[]>(persisted.transfers);
   const [photoBackup, setPhotoBackup] = useState<PhotoBackupSettings>(persisted.photoBackup);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -92,6 +107,7 @@ function MainApp() {
   const [adminOverview, setAdminOverview] = useState<MobileAdminOverview | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState('');
+  const connectionGeneration = useRef(0);
   const activeTransfers = useRef(new Set<string>());
   const transferRetryAfter = useRef(new Map<string, number>());
   const transferRetryAttempts = useRef(new Map<string, number>());
@@ -132,8 +148,18 @@ function MainApp() {
   );
 
   const enterMain = useCallback(async (candidate: CloudApi) => {
+    const generation = connectionGeneration.current;
     try {
       const availableSpaces = await candidate.listSpaces();
+      const account = await candidate.account();
+      if (generation !== connectionGeneration.current) return;
+      const current = connectionRef.current;
+      if (current && current.serverUrl === candidate.serverUrl && current.userId !== account.id) {
+        const updated = { ...current, userId: account.id };
+        connectionRef.current = updated;
+        setConnection(updated);
+        saveState({ connection: updated, transfers: transferRef.current, photoBackup: photoBackupRef.current });
+      }
       setSpaces(availableSpaces);
       setSelectedSpaceId((current) =>
         availableSpaces.some((space) => space.id === current)
@@ -160,6 +186,7 @@ function MainApp() {
       setConnectionError('');
       setStage('main');
     } catch (error) {
+      if (generation !== connectionGeneration.current) return;
       if (error instanceof ApiError && error.needsInternetLogin) {
         setStage('unlock');
         return;
@@ -174,10 +201,12 @@ function MainApp() {
       setStage('login');
       return;
     }
+    const generation = connectionGeneration.current;
     setChecking(true);
     setConnectionError('');
     try {
       const status = await api.pairingStatus();
+      if (generation !== connectionGeneration.current) return;
       if (status.status === 'revoked') {
         throw new Error('Администратор отозвал это устройство. Подключите его заново.');
       }
@@ -191,6 +220,7 @@ function MainApp() {
         setStage('pending');
       }
     } catch (error) {
+      if (generation !== connectionGeneration.current) return;
       setConnectionError(error instanceof Error ? error.message : 'Не удалось проверить устройство.');
       setStage('pending');
     } finally {
@@ -207,7 +237,7 @@ function MainApp() {
       setDeviceToken(storedDeviceToken);
       setRemoteSession(storedRemoteSession);
       if (!persisted.connection || !storedDeviceToken) {
-        setStage('login');
+        setStage('servers');
       }
       try {
         await ensureBackgroundTransfersRegistered();
@@ -228,10 +258,12 @@ function MainApp() {
   }, [stage, checkDevice]);
 
   const connected = async (profile: ConnectionProfile, result: PairingResult) => {
+    await rememberAccount(profile, result.device_token, result.remote_session_token ?? '');
+    await clearPendingRegistration();
     await saveDeviceToken(result.device_token);
-    await saveRemoteSession('');
+    await saveRemoteSession(result.remote_session_token ?? '');
     setDeviceToken(result.device_token);
-    setRemoteSession('');
+    setRemoteSession(result.remote_session_token ?? '');
     setConnection(profile);
     connectionRef.current = profile;
     saveState({ connection: profile, transfers: transferRef.current, photoBackup: photoBackupRef.current });
@@ -241,14 +273,17 @@ function MainApp() {
 
   const unlockInternet = async (password: string) => {
     if (!connection || !api) throw new Error('Подключение не найдено.');
+    if (deviceToken.startsWith('csi_')) throw new Error('Войдите в единый аккаунт через браузер.');
     const session = await api.createRemoteSession(connection.username, password);
     await saveRemoteSession(session.session_token);
     setRemoteSession(session.session_token);
+    await rememberAccount(connection, deviceToken, session.session_token);
     const unlocked = new CloudApi(connection.serverUrl, deviceToken, session.session_token);
     await enterMain(unlocked);
   };
 
   const forget = async () => {
+    if (connectionRef.current) await forgetAccount(connectionRef.current);
     await clearSecrets();
     const nextTransfers = transferRef.current.map((item) =>
       ['queued', 'running'].includes(item.status)
@@ -273,12 +308,39 @@ function MainApp() {
     setSpaces([]);
     setAdminOverview(null);
     setEntries([]);
-    setStage('login');
+    setStage('servers');
+  };
+
+  const selectServer = async (server: DirectoryServer, signup: string) => {
+    if (photoRunActive.current) throw new Error("Дождитесь завершения фотокопирования и повторите выбор сервера.");
+    connectionGeneration.current += 1;
+    const old = connectionRef.current;
+    if (old) {
+      await rememberAccount(old, deviceToken, remoteSession);
+      const paused = transferRef.current.map(item => ['queued', 'running'].includes(item.status)
+        ? { ...item, status: 'paused' as const, error: 'Выбран другой сервер' } : item);
+      for (const item of paused) if (item.status === 'paused') resetTransferRecord(old.serverUrl, item);
+      persistTransfers(paused);
+    }
+    const saved = await restoreAccount(server);
+    const profile = saved?.profile ?? null;
+    const queue = profile ? mergeTransferRecords(profile.serverUrl, []) : [];
+    const backup = { ...photoBackupRef.current, enabled: false };
+    await saveDeviceToken(saved?.token ?? '');
+    await saveRemoteSession(saved?.session ?? '');
+    connectionRef.current = profile; transferRef.current = queue; photoBackupRef.current = backup;
+    setConnection(profile); setTransfers(queue); setPhotoBackup(backup);
+    setDeviceToken(saved?.token ?? ''); setRemoteSession(saved?.session ?? '');
+    setSelectedServer(server); setSignupInvitation(signup);
+    setSpaces([]); setEntries([]); setDirectory(''); setSelectedSpaceId(''); setConnectionError('');
+    saveState({ connection: profile, transfers: queue, photoBackup: backup });
+    setStage(saved ? 'boot' : 'login');
   };
 
   const lockInternet = async () => {
     await saveRemoteSession('');
     setRemoteSession('');
+    if (connection) await rememberAccount(connection, deviceToken, '');
     setStage('unlock');
   };
 
@@ -321,13 +383,6 @@ function MainApp() {
         transferRetryAfter.current.delete(id);
         transferRetryAttempts.current.delete(id);
         if (completed.direction === 'upload') void loadEntries();
-        if (
-          completed.direction === 'download' &&
-          completed.status === 'completed' &&
-          (await Sharing.isAvailableAsync())
-        ) {
-          await Sharing.shareAsync(completed.localUri);
-        }
       } catch (error) {
         if (error instanceof TransferLeaseLost) return;
         const latest = transferRef.current.find((item) => item.id === id) ?? record;
@@ -480,6 +535,19 @@ function MainApp() {
     const next = transferRef.current.filter((item) => item.status !== 'completed');
     setTransfers(next);
     persistTransfers(next);
+  };
+
+  const shareDownloadedFile = async (id: string) => {
+    const record = transferRef.current.find((item) => item.id === id);
+    if (!record || record.direction !== 'download' || record.status !== 'completed') return;
+    try {
+      const file = new File(record.localUri);
+      if (!file.exists) throw new Error('Файл больше не находится на телефоне. Скачайте его снова.');
+      if (!(await Sharing.isAvailableAsync())) throw new Error('На устройстве недоступно меню передачи файлов.');
+      await Sharing.shareAsync(file.uri);
+    } catch (error) {
+      Alert.alert('Не удалось передать файл', error instanceof Error ? error.message : 'Повторите попытку.');
+    }
   };
 
   const savePhotoBackup = useCallback((next: PhotoBackupSettings) => {
@@ -718,8 +786,16 @@ function MainApp() {
     );
   }
 
+  if (stage === 'servers') {
+    if (!legacyIdentity) return <IdentityScreen onConnected={connected} onLegacy={()=>setLegacyIdentity(true)}/>;
+    return <><StatusBar style="light" /><ServersScreen onSelected={selectServer}
+      onIdentity={()=>setLegacyIdentity(false)}
+      onBack={connection ? () => setStage('boot') : undefined} /></>;
+  }
+
   if (stage === 'login') {
-    return <><StatusBar style="light" /><LoginScreen onConnected={connected} initialServerUrl={connection?.serverUrl ?? ''} /></>;
+    return <><StatusBar style="light" /><LoginScreen key={selectedServer?.id ?? 'legacy'} server={selectedServer}
+      signupInvitation={signupInvitation} onChangeServer={() => { connectionGeneration.current += 1; setStage('servers'); }} onConnected={connected} /></>;
   }
 
   if (!connection) return null;
@@ -772,11 +848,13 @@ function MainApp() {
         />
       ) : null}
       {mobileVariant === 'client' && tab === 'transfers' ? (
-        <TransfersScreen transfers={transfers} onRetry={retryTransfer} onClearCompleted={clearCompleted} />
+        <TransfersScreen transfers={transfers} onRetry={retryTransfer} onClearCompleted={clearCompleted}
+          onShareFile={(id) => void shareDownloadedFile(id)} />
       ) : null}
       {tab === 'settings' ? (
         <SettingsScreen
           profile={connection}
+          unified={deviceToken.startsWith('csi_')}
           spaces={spaces}
           photoBackup={photoBackup}
           photoBusy={photoBusy}
@@ -784,6 +862,7 @@ function MainApp() {
           onPhotoBackupChange={(patch) => void updatePhotoBackup(patch)}
           onRunPhotoBackup={() => void runPhotoBackup(true)}
           onResetPhotoIndex={resetPhotoBackupIndex}
+          onSelectServer={() => { connectionGeneration.current += 1; setStage('servers'); }}
           onLockInternet={() => void lockInternet()}
           onForget={() =>
             Alert.alert('Забыть сервер?', 'Локальный токен будет удалён с телефона.', [

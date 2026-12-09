@@ -21,10 +21,12 @@ export function TransfersScreen({
   transfers,
   onRetry,
   onClearCompleted,
+  onShareFile,
 }: {
   transfers: TransferRecord[];
   onRetry: (id: string) => void;
   onClearCompleted: () => void;
+  onShareFile: (id: string) => void;
 }) {
   const active = transfers.filter((item) => item.status !== 'completed').length;
   return (
@@ -55,6 +57,9 @@ export function TransfersScreen({
               <View style={[styles.fill, { width: `${progress}%` }]} />
             </View>
             {transfer.error ? <Text style={styles.error}>{transfer.error}</Text> : null}
+            {transfer.direction === 'download' && transfer.status === 'completed' ? (
+              <Button title="Поделиться файлом" onPress={() => onShareFile(transfer.id)} secondary />
+            ) : null}
             {transfer.status === 'failed' || transfer.status === 'paused' ? (
               <Button title="Повторить" onPress={() => onRetry(transfer.id)} secondary />
             ) : null}
@@ -70,12 +75,12 @@ export function TransfersScreen({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  direction: { color: colors.red, fontSize: 28, fontWeight: '800', width: 30 },
+  direction: { color: colors.accent, fontSize: 28, fontWeight: '800', width: 30 },
   body: { flex: 1, gap: 4 },
   name: { color: colors.text, fontWeight: '700', fontSize: 16 },
   meta: { color: colors.muted, fontSize: 12 },
   percent: { color: colors.text, fontWeight: '800' },
   track: { height: 7, borderRadius: radius.sm, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: colors.red },
+  fill: { height: '100%', backgroundColor: colors.accent },
   error: { color: colors.red, lineHeight: 20 },
 });

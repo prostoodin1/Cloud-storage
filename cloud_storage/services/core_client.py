@@ -341,6 +341,9 @@ class CoreClient:
     def storage_readiness(self) -> dict[str, Any]:
         return self._manager_request("/v1/admin/storage-readiness")
 
+    def identity_status(self) -> dict[str, Any]:
+        return self._manager_request('/v1/admin/identity')
+
     def list_storage_roots(self) -> list[dict[str, Any]]:
         return self._manager_request("/v1/admin/storage-roots")
 
@@ -508,6 +511,27 @@ class CoreClient:
 
     def cancel_mirror_job(self, job_id: str) -> dict[str, Any]:
         return self._manager_request(f"/v1/admin/mirrors/jobs/{job_id}", method="DELETE")
+
+    def portal_settings(self):
+        return self._manager_request('/v1/admin/portal')
+
+    def update_portal_settings(self, registration, listing, quota):
+        return self._manager_request('/v1/admin/portal', method='PATCH', payload={
+            'registration_enabled': registration, 'public_listing': listing, 'quota_gib': quota})
+
+    def private_network(self) -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network")
+
+    def setup_private_network(self, name: str, server_name: str, server_invite: str = "") -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network/setup", method="POST",
+            payload={"name": name, "server_name": server_name, "server_invite": server_invite}, timeout=30.0)
+
+    def create_member_invitation(self, quota_gib: int = 100) -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network/member-invitation", method="POST",
+            payload={"quota_gib": quota_gib}, timeout=10.0)
+
+    def create_server_network_invitation(self) -> dict[str, Any]:
+        return self._manager_request("/v1/admin/network/server-invitation", method="POST", payload={})
 
     def list_users(self) -> list[dict[str, Any]]:
         return self._manager_request("/v1/admin/users")
@@ -691,14 +715,29 @@ class CoreSupervisor:
         self.client = client
         self.config = client.config
 
-    def start(self, timeout_seconds: float = 30.0) -> dict[str, Any]:
+    def ensure_available(self) -> dict[str, Any] | None:
+        """Attach to a healthy server, or start it without interrupting an active service."""
+        health = self.client.try_health()
+        if health is not None:
+            return health
+        if self._windows_service_installed() and self._windows_service_status_code() != 1:
+            # SCM owns recovery. Opening Manager must not stop an active service.
+            return None
+        return self.start(allow_restart=False)
+
+    def start(self, timeout_seconds: float = 30.0, *, allow_restart: bool = True) -> dict[str, Any]:
         current = self.client.try_health()
         if current:
             return current
+        service_installed = self._windows_service_installed()
+        if service_installed:
+            status = self._windows_service_status_code()
+            if not allow_restart and status != 1:
+                # The service may have started between two status checks.
+                raise CoreUnavailable("Состояние фоновой службы Windows меняется.")
         self.config.ensure_directories()
         self.config.persist()
-        if self._windows_service_installed():
-            status = self._windows_service_status_code()
+        if service_installed:
             if status == 3:  # STOP_PENDING: a previous graceful shutdown is still finishing.
                 if not self._wait_for_windows_service_state(1, min(timeout_seconds, 30.0)):
                     raise CoreUnavailable(

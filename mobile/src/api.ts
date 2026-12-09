@@ -1,4 +1,6 @@
 import { fetch } from 'expo/fetch';
+import { hasCloudCertificatePin } from './documents';
+import { refreshIdentityTicket } from './identity';
 
 import type {
   FileEntry,
@@ -80,7 +82,9 @@ export class CloudApi {
     route: string,
     init: RequestInit = {},
     authenticated = true,
+    renewed = false,
   ): Promise<T> {
+    if (authenticated && this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -94,6 +98,10 @@ export class CloudApi {
         },
         signal: controller.signal,
       });
+      if (response.status===403 && !renewed && (!init.method||init.method==='GET') && this.deviceToken.startsWith('csi_')) {
+        this.deviceToken=await refreshIdentityTicket(this.deviceToken,this.serverUrl,true);
+        return this.request<T>(route,init,authenticated,true);
+      }
       const text = await response.text();
       const payload = text ? (JSON.parse(text) as T | { detail?: string }) : ({} as T);
       if (!response.ok) {
@@ -128,7 +136,7 @@ export class CloudApi {
     platform: string,
   ): Promise<PairingResult> {
     return this.request<PairingResult>(
-      '/v1/auth/device-login',
+      '/v1/auth/sign-in',
       {
         method: 'POST',
         body: JSON.stringify({
@@ -136,10 +144,24 @@ export class CloudApi {
           password,
           device_name: deviceName,
           platform,
+          remember: true,
         }),
       },
       false,
-    );
+    ).catch(error => {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      return this.request<PairingResult>('/v1/auth/device-login', { method: 'POST', body: JSON.stringify({ username, password, device_name: deviceName, platform, remember: true }) }, false);
+    });
+  }
+
+  signup(username: string, password: string): Promise<{username: string; quota_bytes: number; message: string}> {
+    return this.request('/v1/auth/signup', { method: 'POST', body: JSON.stringify({username, password}) }, false);
+  }
+
+  registerAccount(username: string, password: string, invitation: string, deviceName: string, platform: string): Promise<PairingResult> {
+    return this.request('/v1/auth/register', {
+      method: 'POST', body: JSON.stringify({ username, password, invitation, device_name: deviceName, platform }),
+    }, false);
   }
 
   redeemInvitation(
@@ -179,6 +201,10 @@ export class CloudApi {
 
   listSpaces(): Promise<SpaceRecord[]> {
     return this.request('/v1/spaces');
+  }
+
+  account(): Promise<{ id: string; username: string }> {
+    return this.request('/v1/account');
   }
 
   listEntries(spaceId: string, directory: string): Promise<FileEntry[]> {
@@ -246,6 +272,7 @@ export class CloudApi {
   }
 
   async uploadChunk(uploadId: string, offset: number, chunk: Blob): Promise<number> {
+    if (this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const budget = Math.max(60_000, Math.min(600_000, chunk.size / (32 * 1024) * 1000 + 30_000));
     const timer = setTimeout(() => controller.abort(), budget);
@@ -289,7 +316,23 @@ export class CloudApi {
     return this.authorizationHeaders();
   }
 
+  hasPinnedCertificate(): Promise<boolean> {
+    return hasCloudCertificatePin(this.serverUrl);
+  }
+
+  async downloadFull(spaceId: string, logicalPath: string) {
+    if (this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      return await fetch(this.fileUrl(spaceId, logicalPath), {
+        headers: this.fileHeaders(), redirect: 'error', signal: controller.signal,
+      });
+    } finally { clearTimeout(timer); }
+  }
+
   async downloadRange(spaceId: string, logicalPath: string, offset: number, length: number, sha256: string) {
+    if (this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {

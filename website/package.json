@@ -1,0 +1,10 @@
+{
+  "name": "cloud-storage-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:info": "node scripts/build-info-pages.mjs",
+    "test": "node --test test/*.test.js",
+    "deploy": "wrangler deploy"
+  }
+}

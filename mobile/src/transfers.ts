@@ -133,10 +133,11 @@ export async function runDownloadTransfer(
       }
       const reader = response.body?.getReader();
       if (!reader) throw new TypeError('Сервер не передал содержимое файла.');
-      const handle = partial.open();
-      handle.offset = offset;
+      let handle: ReturnType<File['open']> | undefined;
       let received = 0;
       try {
+        handle = partial.open();
+        handle.offset = offset;
         while (true) {
           let timer: ReturnType<typeof setTimeout> | undefined;
           let item: ReadableStreamReadResult<Uint8Array>;
@@ -152,7 +153,7 @@ export async function runDownloadTransfer(
           received += item.value.length;
         }
       } finally {
-        try { handle.close(); } finally {
+        try { handle?.close(); } finally {
           await reader.cancel().catch(() => {});
           reader.releaseLock();
         }
@@ -164,7 +165,56 @@ export async function runDownloadTransfer(
   }
   let lastProgressAt = 0;
   let lastProgressBytes = 0;
-  const task = !ranged ? File.createDownloadTask(
+  // Expo's standalone FileSystem downloader does not use React Native's
+  // OkHttp factory. Keep pinned legacy/full downloads on the same transport
+  // as API and range requests, with a bounded streaming reader.
+  const pinnedFull = !ranged && Boolean(await api.hasPinnedCertificate?.());
+  if (pinnedFull) {
+    const response = await api.downloadFull(record.spaceId, record.logicalPath);
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw new ApiError(response.status, 'Сервер не передал файл.', retryAfterMs(response.headers.get('Retry-After')));
+    }
+    const reader = response.body?.getReader();
+    if (!reader && initial.totalBytes > 0) throw new TypeError('Сервер не передал содержимое файла.');
+    let handle: ReturnType<File['open']> | undefined;
+    let received = 0;
+    try {
+      if (partial.exists) partial.delete();
+      partial.create();
+      handle = partial.open();
+      while (reader) {
+        assertActive();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let item: ReadableStreamReadResult<Uint8Array>;
+        try {
+          item = await Promise.race([reader.read(), new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new TypeError('Поток скачивания остановился.')), 30_000);
+          })]);
+        } finally { clearTimeout(timer); }
+        if (item.done) break;
+        assertActive();
+        if (initial.totalBytes > 0 && received + item.value.length > initial.totalBytes)
+          throw new ApiError(409, 'Сервер превысил размер файла.');
+        handle.writeBytes(item.value);
+        received += item.value.length;
+        if (Date.now() - lastProgressAt >= 250) {
+          lastProgressAt = Date.now();
+          record = { ...record, completedBytes: received };
+          onUpdate(record);
+        }
+      }
+      const length = response.headers.get('Content-Length');
+      if (length && /^\d+$/.test(length) && Number(length) !== received)
+        throw new TypeError('Файл скачан не полностью.');
+    } finally {
+      try { handle?.close(); } finally {
+        await reader?.cancel().catch(() => {});
+        reader?.releaseLock();
+      }
+    }
+  }
+  const task = !ranged && !pinnedFull ? File.createDownloadTask(
     api.fileUrl(record.spaceId, record.logicalPath),
     partial,
     {

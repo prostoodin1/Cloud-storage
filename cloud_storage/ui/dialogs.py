@@ -114,10 +114,16 @@ class DiskDetailDialog(QDialog):
 
         tabs = QTabWidget()
         self.tabs = tabs
-        tabs.addTab(self._overview_tab(), "Обзор")
-        tabs.addTab(self._configuration_tab(configuration), "Настройка")
-        tabs.addTab(self._permissions_tab(), "Доступ")
-        tabs.addTab(self._operations_tab(configuration), "Состояние")
+        for title, content in (
+            ("Обзор", self._overview_tab()),
+            ("Настройка", self._configuration_tab(configuration)),
+            ("Доступ", self._permissions_tab()),
+            ("Состояние", self._operations_tab(configuration)),
+        ):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(content)
+            tabs.addTab(scroll, title)
         root.addWidget(tabs, 1)
 
         buttons = QDialogButtonBox(
@@ -357,7 +363,7 @@ class DiskDetailDialog(QDialog):
         self.mode.setCurrentIndex(max(0, self.mode.findData(configuration.mode.value)))
         layout.addWidget(self.mode)
 
-        actions = QHBoxLayout()
+        actions = QGridLayout()
         stop = QPushButton("Остановить запись")
         stop.clicked.connect(
             lambda: self.mode.setCurrentIndex(self.mode.findData(DiskMode.WRITES_PAUSED.value))
@@ -379,9 +385,8 @@ class DiskDetailDialog(QDialog):
         optimize.clicked.connect(lambda: self.optimize_requested.emit(self.disk.id))
         reassign = QPushButton("Переназначить")
         reassign.clicked.connect(lambda: self.tabs.setCurrentIndex(1))
-        for button in (stop, maintenance, ignore, check, clean, optimize, reassign):
-            actions.addWidget(button)
-        actions.addStretch()
+        for index, button in enumerate((stop, maintenance, ignore, check, clean, optimize, reassign)):
+            actions.addWidget(button, index // 3, index % 3)
         layout.addLayout(actions)
 
         remove_button = QPushButton("Удалить диск из Manager")

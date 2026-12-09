@@ -22,7 +22,7 @@ export function PendingScreen({
       <Brand />
       <Title subtitle={profile.serverName}>Ожидается подтверждение</Title>
       <Notice tone="yellow">
-        Запрос уже отправлен. Откройте Server Manager → Настройки → Подключение устройств и подтвердите «{profile.deviceName}».
+        Запрос уже отправлен. Откройте Server Manager → Главная → Подтвердить новые устройства и подтвердите «{profile.deviceName}».
       </Notice>
       <Card>
         <Text style={styles.label}>АККАУНТ</Text>

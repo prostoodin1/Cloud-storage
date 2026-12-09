@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud Storage — личное облако для ваших файлов</title>
+  <meta name="description" content="Что такое Cloud Storage: хранение файлов на выбранном сервере, доступ через браузер и приложения Windows и Android, личный кабинет и диск в Проводнике.">
+  <link rel="icon" href="/web/assets/logo.svg" type="image/svg+xml">
+  <link rel="manifest" href="/web/assets/app.webmanifest">
+  <link rel="stylesheet" href="/web/assets/app.css">
+  <link rel="stylesheet" href="/web/assets/account.css">
+  <script src="/web/assets/app.js" defer></script>
+  <script src="/web/assets/captcha.js" defer></script>
+  <script src="/web/assets/portal.js" defer></script>
+  <link rel="stylesheet" href="/web/assets/portal.css">
+</head>
+<body>
+  <header><img class="logo" src="/web/assets/logo.svg" alt="" width="40" height="40"><strong>Cloud Storage</strong><span id="server-name">Личное облако</span><button id="files-open" hidden>Мои файлы</button><button id="menu-home">Главная</button><button id="account-open" hidden>Личный кабинет</button><button id="logout" hidden>Выйти</button></header>
+  <main>
+    <section id="home" class="portal-home">
+      <span class="eyebrow">ВАШЕ ЛИЧНОЕ ОБЛАКО</span><h1>Ваши файлы.<br>Ваш личный облачный диск.</h1>
+      <p class="lead">Cloud Storage — это облачное хранилище: вы сохраняете файлы на выбранном сервере и открываете их через браузер, приложение или обычный диск в Windows.</p>
+      <a class="start-link" href="#servers">Выбрать сервер и начать →</a>
+      <div class="start-heading" id="servers"><span class="eyebrow">ТЕПЕРЬ МОЖНО НАЧАТЬ</span><h2>Выберите, где будут ваши файлы</h2><p>Аккаунт создаётся на конкретном сервере. Его логин и пароль подходят для сайта и приложений этого сервера.</p></div>
+      <div class="portal-columns"><article class="glass"><span class="eyebrow">ШАГ 1</span><h2>Выберите свой сервер</h2><p>Выбирайте сервер знакомого владельца: именно у него хранятся ваши файлы. Аккаунт создаётся отдельно на каждом сервере. Для нового аккаунта нужны открытая регистрация и готовое хранилище.</p><p id="servers-freshness" aria-live="polite">Проверяем доступность…</p><p id="servers-advice"></p><div id="public-servers" role="list" aria-label="Доступные серверы"></div><button id="reload-servers">Обновить список</button></article>
+      <article class="glass"><span class="eyebrow">ВСЁ ПРОСТО</span><h2>Сначала сервер, потом аккаунт</h2><p>1. Нажмите «Выбрать сервер» в списке.</p><p>2. Войдите в существующий аккаунт или создайте новый.</p><p>3. Откроются ваши файлы.</p><p class="muted">Закрытый сервер тоже доступен его участникам. Если аккаунта нет, попросите владельца предоставить доступ.</p></article></div>
+      <section class="intro" aria-labelledby="about-title">
+        <h2 id="about-title">Что здесь можно делать</h2>
+        <div class="intro-grid">
+          <article class="info-card"><h3>Хранить и получать файлы</h3><p>Загружайте документы, фотографии и видео, создавайте папки и скачивайте нужное в браузере. Для этого не обязательно устанавливать приложение.</p></article>
+          <article class="info-card"><h3>Продолжать на другом устройстве</h3><p>Войдите в тот же аккаунт выбранного сервера на Windows или Android. Файлы останутся в вашем личном пространстве, а вход можно запомнить.</p></article>
+          <article class="info-card"><h3>Работать через Проводник</h3><p>Windows-клиент умеет подключать облако как диск с отдельной буквой. После настройки открывайте и сохраняйте файлы привычным способом.</p></article>
+        </div>
+      </section>
+      <section class="how-it-works" aria-labelledby="steps-title"><h2 id="steps-title">Как начать пользоваться</h2>
+        <ol><li><strong>Выберите сервер</strong><span>Он хранит ваши файлы и задаёт доступный объём. Его состояние показано в списке серверов.</span></li><li><strong>Создайте аккаунт</strong><span>Придумайте логин и пароль и пройдите проверку от спама. Для закрытого сервера нужно приглашение владельца.</span></li><li><strong>Войдите в хранилище</strong><span>После регистрации вы увидите форму входа с вашим логином. В кабинете можно изменить данные аккаунта.</span></li><li><strong>Выберите удобный способ работы</strong><span>Пользуйтесь сайтом или установите приложение. Для диска в Проводнике потребуется Windows-клиент.</span></li></ol>
+      </section>
+      <section class="faq" aria-labelledby="faq-title"><h2 id="faq-title">Что важно знать перед регистрацией</h2>
+        <details><summary>Что означают 100 ГБ?</summary><p>Это стандартный лимит нового аккаунта при открытой регистрации. Владелец сервера может задать другой объём. Квота не резервирует физическое место: для загрузки серверу нужны свободный диск и работающая служба. Фактический лимит и занятый объём показаны в вашем хранилище.</p></details>
+        <details><summary>Где хранятся мои файлы?</summary><p>На выбранном вами сервере, а не внутри браузера и не на хостинге этого сайта. Владелец сервера управляет оборудованием, аккаунтами и доступом. Выбирайте сервер, которому доверяете.</p></details>
+        <details><summary>Нужно ли приложение?</summary><p>Для работы в браузере — нет. Приложения нужны для отдельных возможностей устройства: например, Windows-клиент подключает облачный диск к Проводнику, а Android-клиент добавляет облако в системный выбор файлов.</p></details>
+        <details><summary>Что будет, если сервер выключен?</summary><p>Описание Cloud Storage останется доступно на сайте. Для входа, загрузки и скачивания файлов сам сервер должен быть включён и подключён к интернету.</p></details>
+        <details><summary>Один аккаунт работает на всех серверах?</summary><p>Нет, у каждого сервера свои аккаунты и правила. Приложение может запоминать несколько ваших подключений. Сам пароль в кабинете не показывается: его можно изменить, подтвердив текущий.</p></details>
+      </section>
+    </section>
+    <section id="server-access" class="login glass" hidden aria-labelledby="access-title"><button id="access-back">← Выбрать другой сервер</button><span class="eyebrow">ШАГ 2 · ВАШ АККАУНТ</span><h1 id="access-title">Подключение к серверу</h1><h2 id="access-name"></h2><p id="access-address" class="muted"></p><p id="access-state" role="status"></p><button id="access-login" class="primary">Войти</button><p>Уже есть аккаунт на этом сервере? Используйте свой логин и пароль.</p><button id="access-register">Создать аккаунт</button><p id="access-help"></p><button id="access-invite" hidden>У меня есть код подключения</button><p class="muted">Пароль подходит только к этому серверу. Вводите его, только если доверяете владельцу и адресу выше.</p></section>
+    <section id="signup" class="login glass" hidden><button id="signup-back">← Назад к серверу</button><span class="eyebrow">ЛИЧНОЕ ПРОСТРАНСТВО</span><h1>Создать аккаунт</h1><p id="signup-server" class="selected-server"></p><button id="signup-login" type="button">Уже есть аккаунт? Войти</button><form id="signup-form"><label for="signup-username">Логин</label><input id="signup-username" required minlength="3" maxlength="32" autocomplete="username"><label for="signup-password">Пароль</label><input id="signup-password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><label for="signup-repeat">Повтор пароля</label><input id="signup-repeat" type="password" required minlength="8" autocomplete="new-password"><div class="captcha-box"><div id="captcha-signup" class="captcha-slot"></div><p id="captcha-signup-status" class="muted" role="status">Проверка от спама появится здесь.</p><button id="captcha-signup-retry" type="button" class="captcha-retry">Обновить проверку</button></div><button id="signup-submit" class="primary" disabled>Создать аккаунт</button></form><p class="muted">После регистрации войдите с этим логином и паролем. Пароль не показывается и не хранится открытым.</p></section>
+    <section id="account-panel" class="glass login" hidden><button id="account-back">Мои файлы</button><h1>Личный кабинет</h1><p id="account-summary"></p><h2>Ваши серверы</h2><div id="account-servers"></div><form id="account-form"><label for="account-login">Логин</label><input id="account-login" required minlength="3" maxlength="32" autocomplete="username"><label for="account-current">Текущий пароль</label><input id="account-current" type="password" required autocomplete="current-password"><label for="account-next">Новый пароль — если хотите изменить</label><input id="account-next" type="password" minlength="8" maxlength="128" autocomplete="new-password"><label for="account-repeat">Повтор нового пароля</label><input id="account-repeat" type="password" autocomplete="new-password"><button class="primary">Сохранить изменения</button></form><h2>Подключить диск</h2><p>Откройте Windows-клиент → войдите в этот аккаунт → «Личный кабинет» → «Диск в Проводнике». Выберите букву и подключите диск.</p><a href="https://github.com/prostoodin1/Cloud-storage/releases">Скачать приложение Cloud Storage</a></section>
+    <section id="login" class="login" hidden>
+      <span class="eyebrow">ВАШИ ФАЙЛЫ · В ВАШЕМ БРАУЗЕРЕ</span>
+      <button id="login-back">← Назад к серверу</button><h1>Войти</h1><p id="login-server" class="selected-server"></p><button id="login-register" type="button">Нет аккаунта? Создать</button>
+      <p>Если аккаунт уже создан, используйте свой логин и пароль.</p>
+      <form id="login-form">
+        <label for="username">Логин</label><input id="username" required minlength="3" maxlength="32" autocomplete="username">
+        <label for="password">Пароль</label><input id="password" type="password" required autocomplete="current-password">
+        <label class="remember"><input id="remember-login" type="checkbox"> Это доверенное устройство — запомнить меня</label>
+        <div class="captcha-box"><div id="captcha-login" class="captcha-slot"></div><p id="captcha-login-status" class="muted" role="status">Проверка от спама появится здесь.</p><button id="captcha-login-retry" type="button" class="captcha-retry">Обновить проверку</button></div><button id="login-button" class="primary" disabled type="submit">Войти</button>
+      </form>
+      <details><summary>Есть код подключения от владельца?</summary>
+      <p>Введите текущий динамический код из Server Manager. Он действует 5 минут. Сервер предоставит доступ и покажет данные нового аккаунта.</p>
+      <form id="pair-form"><label for="code">Введите код подключения</label><textarea id="code" rows="3" required spellcheck="false" autocomplete="off" placeholder="CS3.…"></textarea><label class="remember"><input id="remember-pair" type="checkbox"> Это доверенное устройство — запомнить меня</label><div class="captcha-box"><div id="captcha-pair" class="captcha-slot"></div><p id="captcha-pair-status" class="muted" role="status">Пройдите проверку от спама.</p><button id="captcha-pair-retry" type="button" class="captcha-retry">Обновить проверку</button></div><button id="connect" type="submit">Подключиться по коду</button></form>
+      <p class="muted">Не передавайте код посторонним. Вход даёт доступ к пространству, назначенному сервером; администратор может отозвать доступ.</p></details>
+    </section>
+    <section id="workspace" class="workspace" hidden>
+      <aside><span class="eyebrow">ПРОСТРАНСТВА</span><nav id="spaces" aria-label="Пространства"></nav><p class="muted">Файлы хранятся на вашем сервере. Права управляются в Manager.</p></aside>
+      <section class="files"><div class="heading"><div><span class="eyebrow">МОИ ФАЙЛЫ</span><h1 id="space-name">Хранилище</h1></div><span id="quota" class="muted"></span></div>
+        <div class="toolbar"><button id="up">↑ Назад</button><button id="refresh">Обновить</button><button id="new-folder">Создать папку</button><button id="upload" class="primary">Загрузить файлы</button><input id="file-input" type="file" multiple hidden></div>
+        <nav id="breadcrumbs" aria-label="Текущая папка"></nav>
+        <div class="table-wrap"><table><thead><tr><th>Название</th><th>Размер</th><th>Изменён</th><th>Действия</th></tr></thead><tbody id="entries"></tbody></table></div>
+        <p id="empty" class="empty" hidden>В этой папке пока нет файлов</p>
+      </section>
+    </section>
+    <section id="transfer-panel" hidden aria-label="Передачи">
+      <strong id="transfer-name"></strong>
+      <progress id="transfer-progress" max="100" value="0"></progress>
+      <p id="transfer-state" role="status"></p>
+    </section>
+    <p id="status" role="status" aria-live="polite">Проверяем подключение…</p>
+  </main>
+  <dialog id="preview"><div class="heading"><h2 id="preview-title">Просмотр</h2><button id="close-preview">Закрыть</button></div><div id="preview-content"></div></dialog>
+  <dialog id="edit-dialog"><form method="dialog"><h2 id="edit-title">Имя файла</h2><label id="edit-label" for="edit-name">Название</label><input id="edit-name" autocomplete="off"><div class="toolbar"><button value="cancel" formnovalidate>Отмена</button><button id="edit-ok" value="ok" class="primary">Сохранить</button></div></form></dialog>
+  <dialog id="new-credentials" class="credentials"><h2>Ваш новый аккаунт</h2><p>Сохраните данные. Пароль показывается только сейчас.</p><pre id="credentials-text"></pre><div class="toolbar"><button id="copy-credentials" type="button">Копировать логин и пароль</button><button id="close-credentials" class="primary" type="button">Готово</button></div></dialog>
+  <footer>Cloud Storage · защищённый веб-доступ</footer>
+</body>
+</html>

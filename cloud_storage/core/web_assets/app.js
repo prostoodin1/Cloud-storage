@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 let csrf = "", spaces = [], current = null, directory = "", previewURL = null, navigation = 0;
-let uploadOwner = "", uploadRunning = false;
+let uploadOwner = "", uploadRunning = false, maxUploadBytes = null;
 const uploadChunkSize = 8 * 1024 * 1024;
 let renderedFolder = "";
 function status(message, error = false) { $("status").textContent = message; $("status").classList.toggle("error", error); }
@@ -13,7 +13,9 @@ async function api(url, options = {}) {
     const data = await response.json().catch(() => ({}));
     if (response.status === 401 || (response.status === 403 && ["/v1/spaces","/v1/web/session"].includes(url))) loginView();
     let detail = typeof data.detail === "string" ? data.detail : `Ошибка сервера (${response.status})`;
-    throw Object.assign(new Error(translations[detail] || detail), {status: response.status});
+    throw Object.assign(new Error(translations[detail] || detail), {
+      status: response.status, retryAfter: response.headers.get("Retry-After")
+    });
   }
   return response;
 }
@@ -34,6 +36,7 @@ function validName(name) { if(!name || !name.trim() || /[\\/\x00-\x1f]/.test(nam
 async function loadSpaces() {
   const session = await (await api("/v1/web/session")).json();
   uploadOwner = session.device.user_id;
+  maxUploadBytes = session.max_upload_bytes ?? null;
   spaces=await (await api("/v1/spaces")).json();
   $("login").hidden=true;$("workspace").hidden=false;$("logout").hidden=false;
   renderSpaces();
@@ -111,14 +114,77 @@ function showTransfer(file, received, message) {
   $("transfer-state").textContent = message;
 }
 
+const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+const transientUploadError = error =>
+  error instanceof TypeError || [408, 429, 500, 502, 503, 504].includes(error.status);
+
+function uploadRetryDelay(error, attempt) {
+  const header = error.retryAfter;
+  const seconds = header && /^\d+$/.test(header)
+    ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
+  return Math.max(1000 * (2 ** attempt), Number.isFinite(seconds) ? seconds * 1000 : 0);
+}
+
+async function retryUploadRequest(request) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      if (attempt === 4 || !transientUploadError(error)) throw error;
+      await wait(uploadRetryDelay(error, attempt));
+    }
+  }
+}
+
+async function acceptedChunkMatches(url, file, offset, end) {
+  const payload = await file.slice(offset, end).arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", payload);
+  const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  const response = await retryUploadRequest(() => api(
+    `${url}/chunk-digest?offset=${offset}&length=${end - offset}`
+  ));
+  return sha256 === (await response.json()).sha256;
+}
+
+async function uploadStatus(url) {
+  return (await retryUploadRequest(() => api(url))).json();
+}
+
+async function sendUploadChunk(url, file, offset, end) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await api(url, {method: "PATCH", headers: {
+        "Content-Type": "application/offset+octet-stream", "Upload-Offset": String(offset)
+      }, body: file.slice(offset, end)});
+      if (Number(response.headers.get("Upload-Offset")) === end) return end;
+      throw Object.assign(new Error("Сервер не подтвердил позицию загрузки"), {status: 409});
+    } catch (error) {
+      if (error.status !== 409 && !transientUploadError(error)) throw error;
+      const position = (await uploadStatus(url)).received_bytes;
+      if (!Number.isSafeInteger(position) || position < offset || position > end) {
+        throw new Error("Позиция загрузки изменилась. Выберите файл повторно для проверки");
+      }
+      if (position > offset) {
+        if (await acceptedChunkMatches(url, file, offset, position)) return position;
+        throw new Error("Принятые части не совпадают. Выберите исходный файл повторно");
+      }
+      if (attempt === 4) throw error;
+      showTransfer(file, offset, "Связь прервалась. Повторяем передачу…");
+      await wait(uploadRetryDelay(error, attempt));
+    }
+  }
+}
+
 async function uploadOne(file, targetBase, path) {
-  if (file.size > 75_000_000_000) throw new Error("Максимальный размер файла — 75 ГБ");
+  if (maxUploadBytes !== null && file.size > maxUploadBytes) {
+    throw new Error(`Максимальный размер файла — ${bytes(maxUploadBytes)}`);
+  }
   const key = JSON.stringify(["cloud-storage-upload", uploadOwner, targetBase, path, file.size]);
   let id = localStorage.getItem(key);
   let state;
   if (id) {
     try {
-      state = await (await api(`/v1/uploads/${encodeURIComponent(id)}`)).json();
+      state = await uploadStatus(`/v1/uploads/${encodeURIComponent(id)}`);
     } catch (error) {
       if (error.status !== 404) throw error;
       localStorage.removeItem(key);
@@ -133,21 +199,25 @@ async function uploadOne(file, targetBase, path) {
     localStorage.setItem(key, id);
   }
   const url = `/v1/uploads/${encodeURIComponent(id)}`;
-  const received = state.received_bytes;
+  let received = state.received_bytes;
   if (!Number.isSafeInteger(received) || received < 0 || received > file.size) {
     throw new Error("Сервер вернул неверную позицию загрузки");
   }
-  if (state.status === "active" && received) {
+  if (received) {
     showTransfer(file, received, "Сверяем уже принятые части файла…");
     for (let offset = 0; offset < received; offset += uploadChunkSize) {
       const end = Math.min(received, offset + uploadChunkSize);
-      const payload = await file.slice(offset, end).arrayBuffer();
-      const digest = await crypto.subtle.digest("SHA-256", payload);
-      const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-      const server = await (await api(`${url}/chunk-digest?offset=${offset}&length=${end - offset}`)).json();
-      if (sha256 !== server.sha256) {
-        if (window.confirm("Принятые части не совпадают. Удалить незавершённую загрузку и начать заново?")) {
-          await api(url, {method: "DELETE"});
+      const matches = await acceptedChunkMatches(url, file, offset, end).catch(error => {
+        if (state.status === "completed" && error.status === 404) return false;
+        throw error;
+      });
+      if (!matches) {
+        const complete = state.status === "completed";
+        const prompt = complete
+          ? "Сохранённая загрузка относится к другому файлу или уже недоступна. Начать новую загрузку?"
+          : "Принятые части не совпадают. Удалить незавершённую загрузку и начать заново?";
+        if (window.confirm(prompt)) {
+          if (!complete) await api(url, {method: "DELETE"});
           localStorage.removeItem(key);
           return uploadOne(file, targetBase, path);
         }
@@ -155,21 +225,19 @@ async function uploadOne(file, targetBase, path) {
       }
     }
   }
-  for (let offset = received; offset < file.size; offset += uploadChunkSize) {
-    const end = Math.min(file.size, offset + uploadChunkSize);
-    const response = await api(url, {method: "PATCH", headers: {
-      "Content-Type": "application/offset+octet-stream", "Upload-Offset": String(offset)
-    }, body: file.slice(offset, end)});
-    if (Number(response.headers.get("Upload-Offset")) !== end) {
-      throw new Error("Сервер не подтвердил позицию загрузки");
-    }
-    showTransfer(file, end, `Принято ${bytes(end)} из ${bytes(file.size)}`);
+  const chunkSize = Math.min(uploadChunkSize, state.max_chunk_bytes || uploadChunkSize);
+  while (received < file.size) {
+    const end = Math.min(file.size, received + chunkSize);
+    received = await sendUploadChunk(url, file, received, end);
+    showTransfer(file, received, `Принято ${bytes(received)} из ${bytes(file.size)}`);
   }
   showTransfer(file, file.size, "Сервер проверяет и сохраняет файл…");
   while (true) {
-    const response = await api(`${url}/complete`, {method: "POST", headers: {Prefer: "respond-async"}});
+    const response = await retryUploadRequest(() =>
+      api(`${url}/complete`, {method: "POST", headers: {Prefer: "respond-async"}})
+    );
     if (response.status !== 202) break;
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await wait(2000);
   }
   localStorage.removeItem(key);
   showTransfer(file, file.size, "Файл сохранён");
@@ -209,4 +277,4 @@ dropZone.addEventListener("drop", event => {
 });
 $("close-preview").addEventListener("click",closePreview);
 $("preview").addEventListener("cancel",closePreview);
-window.addEventListener("pageshow",()=>run(async()=>{try{const session=await(await api("/v1/web/session")).json();csrf=session.csrf;$("server-name").textContent=session.server_name;await loadSpaces();}catch(error){loginView();status(error.message,true);}}));
+window.addEventListener("pageshow",()=>run(async()=>{try{const session=await(await api("/v1/web/session")).json();csrf=session.csrf;$("server-name").textContent=session.server_name;await loadSpaces();}catch(error){loginView();status(error.status===401?"Выберите сервер и войдите в свой аккаунт":error.message,error.status!==401);}}));

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from cloud_storage.core.database import Database, is_database_busy
+from cloud_storage.core.registration import consume_registration_invitation
 from cloud_storage.core.security import CredentialService, InvalidCredential
 
 
@@ -117,6 +118,7 @@ class CoreRepository:
         create_personal_space: bool = True,
         primary_storage_root_id: str | None = None,
         fallback_storage_root_id: str | None = None,
+        signup_invitation: str | None = None,
     ) -> tuple[UserRecord, SpaceRecord | None]:
         username = self.credentials.validate_username(username)
         display_name = display_name.strip()
@@ -138,6 +140,8 @@ class CoreRepository:
         created = utc_text()
         try:
             with self.database.transaction() as connection:
+                if signup_invitation is not None:
+                    consume_registration_invitation(connection, signup_invitation, role, quota_bytes)
                 connection.execute(
                     """
                     INSERT INTO users(

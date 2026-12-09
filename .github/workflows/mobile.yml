@@ -21,6 +21,8 @@ defaults:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -31,23 +33,34 @@ jobs:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: mobile/pnpm-lock.yaml
+      - name: Read and validate mobile version
+        id: version
+        run: |
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const app = JSON.parse(fs.readFileSync('app.json', 'utf8')).expo;
+          if (!/^\d+\.\d+\.\d+$/.test(pkg.version) || app.version !== pkg.version) {
+            throw new Error('Mobile package.json and app.json must have the same valid version');
+          }
+          console.log(`value=${pkg.version}`);
+          NODE
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test:transfers
+      - name: Test all mobile protocols and browser login
+        run: pnpm test
       - run: pnpm doctor
       - run: pnpm exec expo export --platform android --output-dir dist-android
-      - run: pnpm exec expo export --platform ios --output-dir dist-ios
 
   android-release:
+    needs: validate
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
           - variant: client
-            output: CloudStorage-Mobile-Client-0.9.14-android.apk
-          - variant: manager
-            output: CloudStorage-Mobile-Manager-0.9.14-android.apk
+            output: CloudStorage-Mobile-Client-${{ needs.validate.outputs.version }}-android.apk
     env:
       EXPO_PUBLIC_APP_VARIANT: ${{ matrix.variant }}
     steps:
@@ -93,11 +106,12 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk "release/$MOBILE_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-android-release
+          name: CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-android-release
           path: mobile/release/*
           if-no-files-found: error
 
   android-screenshot:
+    needs: validate
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -105,9 +119,6 @@ jobs:
           - variant: client
             package: com.cloudstorage.mobile
             screenshot_screen: files
-          - variant: manager
-            package: com.cloudstorage.manager
-            screenshot_screen: server
     env:
       EXPO_PUBLIC_APP_VARIANT: ${{ matrix.variant }}
     steps:
@@ -151,125 +162,9 @@ jobs:
             adb shell monkey -p ${{ matrix.package }} 1
             sleep 8
             mkdir -p mobile/screenshots
-            adb exec-out screencap -p > mobile/screenshots/CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-android.png
+            adb exec-out screencap -p > mobile/screenshots/CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-android.png
       - uses: actions/upload-artifact@v4
         with:
-          name: CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-android-screenshot
+          name: CloudStorage-Mobile-${{ matrix.variant }}-${{ needs.validate.outputs.version }}-android-screenshot
           path: mobile/screenshots/*.png
-          if-no-files-found: error
-
-  ios-simulator:
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - variant: client
-            bundle: com.cloudstorage.mobile
-            output: CloudStorage-Mobile-Client-0.9.14-apple-simulator.zip
-            device_output: CloudStorage-Mobile-Client-0.9.14-unsigned.ipa
-            screenshot_screen: files
-          - variant: manager
-            bundle: com.cloudstorage.manager
-            output: CloudStorage-Mobile-Manager-0.9.14-apple-simulator.zip
-            device_output: CloudStorage-Mobile-Manager-0.9.14-unsigned.ipa
-            screenshot_screen: server
-    env:
-      EXPO_PUBLIC_APP_VARIANT: ${{ matrix.variant }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode with Swift 6.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
-          xcodebuild -version
-          swift --version
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.9.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: pnpm
-          cache-dependency-path: mobile/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - name: Generate iOS project
-        run: pnpm exec expo prebuild --platform ios --no-install --clean
-      - run: pod install
-        working-directory: mobile/ios
-      - name: Build unsigned simulator application
-        env:
-          EXPO_PUBLIC_SCREENSHOT_SCREEN: ${{ matrix.screenshot_screen }}
-        run: |
-          WORKSPACE=$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)
-          test -n "$WORKSPACE"
-          SCHEME=$(xcodebuild -workspace "$WORKSPACE" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')
-          xcodebuild \
-            -workspace "$WORKSPACE" \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -sdk iphonesimulator \
-            -derivedDataPath build/ios-derived \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-      - name: Build unsigned iPhone and iPad package
-        env:
-          MOBILE_DEVICE_OUTPUT: ${{ matrix.device_output }}
-        run: |
-          WORKSPACE=$(find ios -maxdepth 1 -name '*.xcworkspace' -print -quit)
-          test -n "$WORKSPACE"
-          SCHEME=$(xcodebuild -workspace "$WORKSPACE" -list -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace"]["schemes"][0])')
-          xcodebuild \
-            -workspace "$WORKSPACE" \
-            -scheme "$SCHEME" \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/ios-device \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
-          APP_PATH=$(find build/ios-device/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)
-          test -d "$APP_PATH"
-          mkdir -p release/Payload
-          cp -R "$APP_PATH" release/Payload/
-          (cd release && zip -qry "$MOBILE_DEVICE_OUTPUT" Payload)
-          rm -rf release/Payload
-      - name: Package and capture iPhone application
-        timeout-minutes: 15
-        env:
-          MOBILE_BUNDLE: ${{ matrix.bundle }}
-          MOBILE_OUTPUT: ${{ matrix.output }}
-          MOBILE_VARIANT: ${{ matrix.variant }}
-        run: |
-          APP_PATH=$(find build/ios-derived/Build/Products/Release-iphonesimulator -maxdepth 1 -name '*.app' -print -quit)
-          test -d "$APP_PATH"
-          mkdir -p release screenshots
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "release/$MOBILE_OUTPUT"
-          RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c 'import json,sys; rows=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS")]; print(rows[-1]["identifier"])')
-          for FAMILY in iPhone iPad; do
-            if [ "$FAMILY" = "iPhone" ]; then
-              MODEL="iPhone 16 Pro"
-            else
-              MODEL="iPad Pro 13-inch (M4)"
-            fi
-            DEVICE_ID=$(xcrun simctl create "Cloud Storage $MOBILE_VARIANT $FAMILY" "$MODEL" "$RUNTIME" 2>/dev/null || true)
-            if [ -z "$DEVICE_ID" ]; then
-              DEVICE_ID=$(xcrun simctl list devices available -j | FAMILY="$FAMILY" python3 -c 'import json,os,sys; d=json.load(sys.stdin)["devices"]; print(next(v["udid"] for values in d.values() for v in values if os.environ["FAMILY"] in v["name"]))')
-            fi
-            xcrun simctl boot "$DEVICE_ID" || true
-            xcrun simctl bootstatus "$DEVICE_ID" -b
-            xcrun simctl install "$DEVICE_ID" "$APP_PATH"
-            xcrun simctl launch "$DEVICE_ID" "$MOBILE_BUNDLE"
-            sleep 8
-            xcrun simctl io "$DEVICE_ID" screenshot "screenshots/CloudStorage-Mobile-$MOBILE_VARIANT-0.9.14-$FAMILY.png"
-            xcrun simctl shutdown "$DEVICE_ID" || true
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CloudStorage-Mobile-${{ matrix.variant }}-0.9.14-apple-simulator
-          path: |
-            mobile/release/*.zip
-            mobile/release/*.ipa
-            mobile/screenshots/*.png
           if-no-files-found: error

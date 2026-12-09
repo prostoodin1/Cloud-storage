@@ -47,9 +47,8 @@ jobs:
           NODE
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm test:transfers
-      - run: pnpm test:invitations
-      - run: pnpm test:login
+      - name: Test all mobile protocols and browser login
+        run: pnpm test
       - run: pnpm doctor
       - run: pnpm exec expo export --platform android --output-dir dist-android
 

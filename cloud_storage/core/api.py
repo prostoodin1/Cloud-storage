@@ -2740,7 +2740,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         }
 
     @app.get('/v1/auth/identity-session')
-    def identity_session(device: DeviceRecord = Depends(require_device)):
+    def identity_session(device: Annotated[DeviceRecord, Depends(require_device)]):
         return {'device': asdict(device)}
 
     @app.get('/v1/admin/identity', dependencies=[Depends(require_manager)])

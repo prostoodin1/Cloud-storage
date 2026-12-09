@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
 
 from cloud_storage.client.identity import IDENTITY_ORIGIN, IdentityClient
 from cloud_storage.client.settings import default_client_data_directory
-from cloud_storage.ui.onboarding import AsyncDialog, note
 from cloud_storage.ui.experience import ActionButton, text
+from cloud_storage.ui.onboarding import AsyncDialog, note
 
 
 class IdentitySetupDialog(AsyncDialog):
@@ -32,14 +32,22 @@ class IdentitySetupDialog(AsyncDialog):
         self.authority = IdentityClient(default_client_data_directory())
         self.owner = None
         layout = QVBoxLayout(self)
-        self.steps=QStackedWidget()
+        self.steps = QStackedWidget()
         layout.addWidget(self.steps)
-        pages=[]
-        for heading,description in [('Войдите в аккаунт','Он будет владельцем этого сервера.'),('Выберите папку','Здесь будут храниться файлы. Существующие файлы не перемещаются.'),('Назовите сервер','Это имя увидят люди, которым вы дадите доступ.')]:
-            page=QWidget();body=QVBoxLayout(page);body.setSpacing(18)
-            body.addWidget(text(heading,'hero'));body.addWidget(note(description))
-            self.steps.addWidget(page);pages.append(body)
-        login = ActionButton("Войти",primary=True)
+        pages = []
+        for heading, description in [
+            ("Войдите в аккаунт", "Он будет владельцем этого сервера."),
+            ("Выберите папку", "Здесь будут храниться файлы. Существующие файлы не перемещаются."),
+            ("Назовите сервер", "Это имя увидят люди, которым вы дадите доступ."),
+        ]:
+            page = QWidget()
+            body = QVBoxLayout(page)
+            body.setSpacing(18)
+            body.addWidget(text(heading, "hero"))
+            body.addWidget(note(description))
+            self.steps.addWidget(page)
+            pages.append(body)
+        login = ActionButton("Войти", primary=True)
         login.clicked.connect(self.login)
         pages[0].addWidget(login)
         security = QPushButton("Настроить двухфакторную защиту на сайте")
@@ -55,11 +63,16 @@ class IdentitySetupDialog(AsyncDialog):
         pick.clicked.connect(self.pick_folder)
         pages[1].addWidget(self.folder)
         pages[1].addWidget(pick)
+
         def next_step():
-            if not self.folder.text():self.error.setText('Сначала выберите папку для файлов.');return
-            self.error.clear();self.steps.setCurrentIndex(2)
-        pages[1].addWidget(ActionButton('Продолжить',next_step,True))
-        pages[1].addWidget(ActionButton('Назад',lambda:self.steps.setCurrentIndex(0)))
+            if not self.folder.text():
+                self.error.setText("Сначала выберите папку для файлов.")
+                return
+            self.error.clear()
+            self.steps.setCurrentIndex(2)
+
+        pages[1].addWidget(ActionButton("Продолжить", next_step, True))
+        pages[1].addWidget(ActionButton("Назад", lambda: self.steps.setCurrentIndex(0)))
         pages[1].addStretch()
         self.quota = QSpinBox()
         self.quota.setRange(1, 10240)
@@ -74,17 +87,19 @@ class IdentitySetupDialog(AsyncDialog):
                 "Лимит не резервирует место на диске. Защита свободного места сохраняется.\nЭтот выпуск использует подготовленное организатором интернет-подключение. Если вы устанавливаете новый сервер, сначала согласуйте подключение с организатором."
             )
         )
-        self.finish = ActionButton("Подключить сервер",primary=True)
+        self.finish = ActionButton("Подключить сервер", primary=True)
         self.finish.setEnabled(False)
         self.finish.clicked.connect(self.bind)
         pages[2].addWidget(self.finish)
-        pages[2].addWidget(ActionButton('Назад',lambda:self.steps.setCurrentIndex(1)))
+        pages[2].addWidget(ActionButton("Назад", lambda: self.steps.setCurrentIndex(1)))
         pages[2].addStretch()
         layout.addWidget(self.error)
         layout.addWidget(self.progress)
+
         def loaded_roots(rows):
             if rows and not self.folder.text():
-                self.folder.setText(rows[0]['path'])
+                self.folder.setText(rows[0]["path"])
+
         self.perform(self.client.list_storage_roots, loaded_roots)
 
     def pick_folder(self):
@@ -105,7 +120,8 @@ class IdentitySetupDialog(AsyncDialog):
         def done(owner):
             self.owner = owner
             self.finish.setEnabled(bool(owner["mfa"]))
-            if owner['mfa']:self.steps.setCurrentIndex(1)
+            if owner["mfa"]:
+                self.steps.setCurrentIndex(1)
             self.error.setText(
                 "Вы вошли: "
                 + owner["email"]
@@ -180,7 +196,9 @@ class IdentitySetupDialog(AsyncDialog):
                     == folder.replace("\\", "/").rstrip("/").casefold()
                 )
             readiness = self.client.storage_readiness()
-            selected_ready = any(row['id']==current['id'] and row['ready'] for row in readiness.get('roots',[]))
+            selected_ready = any(
+                row["id"] == current["id"] and row["ready"] for row in readiness.get("roots", [])
+            )
             ownership = self.client._manager_request(
                 "/v1/admin/identity/ownership",
                 method="POST",
@@ -192,13 +210,17 @@ class IdentitySetupDialog(AsyncDialog):
             grant["storage_root_id"] = current["id"]
             self.client._manager_request("/v1/admin/identity", method="POST", payload=grant)
             self.client.update_portal_settings(False, False, quota)
-            return {'id':grant['id'],'ready':selected_ready}
+            return {"id": grant["id"], "ready": selected_ready}
 
         def done(server):
             self.finish.setEnabled(False)
             self.error.setText(
                 "Сервер привязан. Он появится в «Моих серверах» после проверки соединения. Приглашения создаются на сайте, в управлении этим сервером."
-                + ('' if server['ready'] else '\nЗапись пока недоступна: проверьте свободное место и настройки диска. Вход и чтение существующих файлов доступны. Защитные лимиты не изменены.')
+                + (
+                    ""
+                    if server["ready"]
+                    else "\nЗапись пока недоступна: проверьте свободное место и настройки диска. Вход и чтение существующих файлов доступны. Защитные лимиты не изменены."
+                )
             )
 
         self.perform(action, done)

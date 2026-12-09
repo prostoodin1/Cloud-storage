@@ -23,7 +23,3 @@ minimumReleaseAgeExclude:
   - expo-file-system@57.0.4
   - expo-media-library@57.0.4
   - expo-modules-autolinking@57.0.10
-overrides:
-  expo-constants: 57.0.9
-patchedDependencies:
-  expo-modules-jsi@57.0.4: patches/expo-modules-jsi@57.0.4.patch

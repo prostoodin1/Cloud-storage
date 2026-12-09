@@ -72,15 +72,21 @@ from cloud_storage.client.settings import (
     validate_server_url,
 )
 from cloud_storage.client.transfers import TransferRecord, TransferStore
-from cloud_storage.deployment import CLOUD_ORIGIN
 from cloud_storage.google_oauth import authorize_google_identity
 from cloud_storage.help.knowledge import KnowledgeBase
 from cloud_storage.help.page import HelpPage
 from cloud_storage.pairing import build_pairing_uri, parse_pairing_uri
 from cloud_storage.retry import retry_delay
 from cloud_storage.services.audit_log import AuditLog
+from cloud_storage.ui.experience import (
+    ActionButton,
+    LinkPage,
+    LivingSurface,
+    ScrollPage,
+    brand_mark,
+    text,
+)
 from cloud_storage.ui.navigation import NavigationCapsule
-from cloud_storage.ui.experience import LivingSurface, ActionButton, LinkPage, ScrollPage, brand_mark, text
 from cloud_storage.ui.theme import create_app_icon
 from cloud_storage.ui.update_page import UpdatePage
 from cloud_storage.ui.widgets import (
@@ -247,7 +253,8 @@ class ClientWindow(QMainWindow):
         self.offline_page = self._make_offline_page()
         self.account_page = self._make_account_page()
         self.update_page = UpdatePage(
-            "client", self.store.data_directory,
+            "client",
+            self.store.data_directory,
             can_auto_install=lambda: not self._active_transfer_ids and not self._workers,
         )
         self.update_page.status_changed.connect(self.statusBar().showMessage)
@@ -270,7 +277,7 @@ class ClientWindow(QMainWindow):
             self.nav_actions.append(action)
             self.stack.addWidget(page)
         self.home_page = HomePage()
-        home_action = self.navigation.navigation_menu.addAction('Главная')
+        home_action = self.navigation.navigation_menu.addAction("Главная")
         home_action.setCheckable(True)
         home_action.triggered.connect(lambda: self._show_page(self.home_page))
         self.nav_actions.append(home_action)
@@ -279,24 +286,56 @@ class ClientWindow(QMainWindow):
         self.home_page.profile_selected.connect(self.open_saved_profile)
         self.home_page.website_requested.connect(self.open_signup_website)
         self.home_page.identity_requested.connect(self.login_identity)
-        self.settings_home = LinkPage('Настройки', 'Аккаунт, выбранный сервер и приложение.', [
-            ('Аккаунт и безопасность', 'Email, пароль, защита входа и устройства.', self.open_identity_account),
-            ('Показывать в Проводнике', 'Подключить выбранный сервер как диск Windows.', self.open_drive_setup),
-            ('Выбрать сервер', 'Ваши доступные серверы в едином аккаунте.', self.login_identity),
-            ('Перенести прежний аккаунт', 'Открыть старые файлы после подтверждения прежнего пароля.', lambda:self.login_identity(migrate=True)),
-            ('Дополнительно', 'Сохранённые подключения, прежний вход и обновления.', self.open_advanced_settings),
-        ])
+        self.settings_home = LinkPage(
+            "Настройки",
+            "Аккаунт, выбранный сервер и приложение.",
+            [
+                (
+                    "Аккаунт и безопасность",
+                    "Email, пароль, защита входа и устройства.",
+                    self.open_identity_account,
+                ),
+                (
+                    "Показывать в Проводнике",
+                    "Подключить выбранный сервер как диск Windows.",
+                    self.open_drive_setup,
+                ),
+                (
+                    "Выбрать сервер",
+                    "Ваши доступные серверы в едином аккаунте.",
+                    self.login_identity,
+                ),
+                (
+                    "Перенести прежний аккаунт",
+                    "Открыть старые файлы после подтверждения прежнего пароля.",
+                    lambda: self.login_identity(migrate=True),
+                ),
+                (
+                    "Дополнительно",
+                    "Сохранённые подключения, прежний вход и обновления.",
+                    self.open_advanced_settings,
+                ),
+            ],
+        )
         self.stack.addWidget(self.settings_home)
-        self.drive_page=ScrollPage()
-        drive_layout=QVBoxLayout(self.drive_page.content)
-        drive_layout.setContentsMargins(24,18,24,24)
-        drive_layout.addWidget(text('Показывать в Проводнике','hero'))
+        self.drive_page = ScrollPage()
+        drive_layout = QVBoxLayout(self.drive_page.content)
+        drive_layout.setContentsMargins(24, 18, 24, 24)
+        drive_layout.addWidget(text("Показывать в Проводнике", "hero"))
         drive_layout.addWidget(self.drive_card)
-        drive_layout.addWidget(ActionButton('Назад к настройкам',lambda:self._show_page(self.settings_home)))
+        drive_layout.addWidget(
+            ActionButton("Назад к настройкам", lambda: self._show_page(self.settings_home))
+        )
         drive_layout.addStretch()
         self.stack.addWidget(self.drive_page)
         self.home_page.account_requested.connect(lambda: self._show_page(self.account_page))
-        self.home_page.files_requested.connect(lambda: self._show_page(self.files_page) if self.token else self._show_page(self.connection_page))
+        self.home_page.files_requested.connect(
+            lambda: (
+                self._show_page(self.files_page)
+                if self.token
+                else self._show_page(self.connection_page)
+            )
+        )
         self.home_page.drive_requested.connect(self.open_drive_setup)
         self.home_page.invitation_requested.connect(self.choose_network_server)
         self.home_page.refresh_requested.connect(self.refresh_public_catalog)
@@ -318,16 +357,27 @@ class ClientWindow(QMainWindow):
         mark_row.addLayout(state_layout)
         outer.addWidget(self.stack, 1)
         self.navigation.hide()
-        nav=QHBoxLayout()
-        self.primary_navigation={}
-        for title,target in [('Файлы',self.files_page),('Передачи',self.transfers_page),('Настройки',self.settings_home)]:
-            button=ActionButton(title,lambda checked=False,page=target:self._show_page(self.home_page if page is self.files_page and not self.token else page))
+        nav = QHBoxLayout()
+        self.primary_navigation = {}
+        for title, target in [
+            ("Файлы", self.files_page),
+            ("Передачи", self.transfers_page),
+            ("Настройки", self.settings_home),
+        ]:
+            button = ActionButton(
+                title,
+                lambda checked=False, page=target: self._show_page(
+                    self.home_page if page is self.files_page and not self.token else page
+                ),
+            )
             button.setCheckable(True)
-            button.setStyleSheet('QPushButton:checked { color: #bdf46a; background: #263322; border-color: #bdf46a; }')
-            self.primary_navigation[target]=button
+            button.setStyleSheet(
+                "QPushButton:checked { color: #bdf46a; background: #263322; border-color: #bdf46a; }"
+            )
+            self.primary_navigation[target] = button
             nav.addWidget(button)
         outer.addLayout(nav)
-        self.server_select_button=ActionButton('Выбрать сервер',self.login_identity)
+        self.server_select_button = ActionButton("Выбрать сервер", self.login_identity)
         mark_row.addWidget(self.server_select_button)
 
     def _make_connection_page(self) -> QWidget:
@@ -364,8 +414,8 @@ class ClientWindow(QMainWindow):
         card_layout.setContentsMargins(18, 18, 18, 18)
         mode_controls = QHBoxLayout()
         self.connection_mode_buttons: list[QPushButton] = []
-        for index, text in enumerate(("1. Логин и пароль", "2. Ссылка", "3. QR-code")):
-            button = QPushButton(text)
+        for index, label in enumerate(("1. Логин и пароль", "2. Ссылка", "3. QR-code")):
+            button = QPushButton(label)
             button.setCheckable(True)
             button.clicked.connect(
                 lambda _checked=False, page=index: self._set_connection_mode(page)
@@ -380,7 +430,9 @@ class ClientWindow(QMainWindow):
         self.owner_help_button = QPushButton("Я владелец — как запустить свой сервер?")
         self.owner_help_button.clicked.connect(self.show_owner_guide)
         card_layout.addWidget(self.owner_help_button)
-        self.selected_server_label = QLabel("Сначала выберите сервер или используйте сохранённый аккаунт.")
+        self.selected_server_label = QLabel(
+            "Сначала выберите сервер или используйте сохранённый аккаунт."
+        )
         self.selected_server_label.setWordWrap(True)
         card_layout.addWidget(self.selected_server_label)
         card_layout.addLayout(mode_controls)
@@ -545,7 +597,9 @@ class ClientWindow(QMainWindow):
         self.account_username.setPlaceholderText("Логин: 3–32 символа")
         self.account_current_password = QLineEdit()
         self.account_current_password.setEchoMode(QLineEdit.EchoMode.Password)
-        self.account_current_password.setPlaceholderText("Введите текущий пароль для изменения данных")
+        self.account_current_password.setPlaceholderText(
+            "Введите текущий пароль для изменения данных"
+        )
         self.account_new_password = QLineEdit()
         self.account_new_password.setEchoMode(QLineEdit.EchoMode.Password)
         self.account_new_password.setPlaceholderText("Введите любой новый пароль")
@@ -575,7 +629,7 @@ class ClientWindow(QMainWindow):
         controls.addWidget(self.account_refresh_button)
         controls.addWidget(self.account_new_password_button)
         controls.addWidget(self.account_save_button)
-        self.identity_account_button = QPushButton('Открыть личный кабинет')
+        self.identity_account_button = QPushButton("Открыть личный кабинет")
         self.identity_account_button.clicked.connect(self.open_identity_account)
         self.identity_account_button.hide()
         controls.addWidget(self.identity_account_button)
@@ -621,9 +675,7 @@ class ClientWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(4, 4, 16, 24)
         layout.setSpacing(14)
-        layout.addWidget(
-            make_header("Мои файлы", "Выберите пространство и откройте нужную папку.")
-        )
+        layout.addWidget(make_header("Мои файлы", "Выберите пространство и откройте нужную папку."))
         toolbar = QHBoxLayout()
         self.space_selector = QComboBox()
         self.space_selector.setMinimumWidth(220)
@@ -1143,7 +1195,9 @@ class ClientWindow(QMainWindow):
                     "server_url": candidate,
                     "fingerprint": candidate_fingerprint,
                     "trusted_endpoints": {
-                        address: invitation_fingerprint if self._needs_pinned_server_certificate(address) else ""
+                        address: invitation_fingerprint
+                        if self._needs_pinned_server_certificate(address)
+                        else ""
                         for address in dict.fromkeys(candidates)
                     },
                 }
@@ -1160,9 +1214,14 @@ class ClientWindow(QMainWindow):
         )
 
     def refresh_public_catalog(self):
-        self.home_page.catalog_status.setText('Проверяем доступные серверы…')
-        self._start_task(fetch_public_servers, self.home_page.set_servers,
-            lambda message: self.home_page.catalog_status.setText('Каталог недоступен: ' + message + '. Сохранённые аккаунты доступны слева.'))
+        self.home_page.catalog_status.setText("Проверяем доступные серверы…")
+        self._start_task(
+            fetch_public_servers,
+            self.home_page.set_servers,
+            lambda message: self.home_page.catalog_status.setText(
+                "Каталог недоступен: " + message + ". Сохранённые аккаунты доступны слева."
+            ),
+        )
 
     def open_saved_profile(self, profile_id):
         self._activate_profile(self.store.set_active(profile_id))
@@ -1170,109 +1229,191 @@ class ClientWindow(QMainWindow):
 
     def open_signup_website(self):
         from cloud_storage.client.identity import IDENTITY_ORIGIN
-        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/'))
+
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + "/account/"))
 
     def login_identity(self, migrate=False):
-        if getattr(self,'_identity_busy',False):return
+        if getattr(self, "_identity_busy", False):
+            return
         self._show_page(self.home_page)
         self._set_identity_busy(True)
         from cloud_storage.client.identity import IdentityClient
+
         authority = IdentityClient(self.store.data_directory)
-        self.home_page.status.setText('Подтвердите вход в браузере…')
+        self.home_page.status.setText("Подтвердите вход в браузере…")
+
         def finish(rows):
             self._set_identity_busy(False)
             if not rows:
-                self.home_page.status.setText('У аккаунта пока нет серверов. Примите приглашение на сайте или привяжите свой сервер.')
+                self.home_page.status.setText(
+                    "У аккаунта пока нет серверов. Примите приглашение на сайте или привяжите свой сервер."
+                )
                 return
-            labels = [row['name'] + (' · в сети' if row['online'] else ' · нет ответа') for row in rows]
-            selected, ok = (labels[0],True) if len(rows)==1 else QInputDialog.getItem(self, 'Мои серверы', 'Выберите сервер', labels, 0, False)
+            labels = [
+                row["name"] + (" · в сети" if row["online"] else " · нет ответа") for row in rows
+            ]
+            selected, ok = (
+                (labels[0], True)
+                if len(rows) == 1
+                else QInputDialog.getItem(self, "Мои серверы", "Выберите сервер", labels, 0, False)
+            )
             if not ok:
                 return
             row = rows[labels.index(selected)]
-            if not row.get('online'):
-                self._identity_login_failed('Сервер сейчас выключен или не отвечает. Повторите позже.')
+            if not row.get("online"):
+                self._identity_login_failed(
+                    "Сервер сейчас выключен или не отвечает. Повторите позже."
+                )
                 return
             legacy = None
-            known_identity = next((p for p in self.store.list_profiles() if p.server_id == row['id'] and (DeviceTokenVault(self.store.data_directory, p.profile_id).load() or '').startswith('csi_')), None)
-            old_profile = next((p for p in self.store.list_profiles() if p.username and p.server_url.rstrip('/')==row['url'].rstrip('/') and not (DeviceTokenVault(self.store.data_directory,p.profile_id).load() or '').startswith('csi_')),None)
-            if known_identity is None and (migrate or old_profile is not None) and QMessageBox.question(self, 'Существующие файлы',
-                'На этом сервере уже есть ваш старый аккаунт? Свяжите его сейчас, чтобы сохранить доступ к прежним файлам.\n\nНажмите «Нет», только если хотите новое отдельное пространство.',
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes) == QMessageBox.StandardButton.Yes:
-                username, ok = QInputDialog.getText(self, 'Старый аккаунт сервера', 'Логин старого аккаунта:')
+            known_identity = next(
+                (
+                    p
+                    for p in self.store.list_profiles()
+                    if p.server_id == row["id"]
+                    and (
+                        DeviceTokenVault(self.store.data_directory, p.profile_id).load() or ""
+                    ).startswith("csi_")
+                ),
+                None,
+            )
+            old_profile = next(
+                (
+                    p
+                    for p in self.store.list_profiles()
+                    if p.username
+                    and p.server_url.rstrip("/") == row["url"].rstrip("/")
+                    and not (
+                        DeviceTokenVault(self.store.data_directory, p.profile_id).load() or ""
+                    ).startswith("csi_")
+                ),
+                None,
+            )
+            if (
+                known_identity is None
+                and (migrate or old_profile is not None)
+                and QMessageBox.question(
+                    self,
+                    "Существующие файлы",
+                    "На этом сервере уже есть ваш старый аккаунт? Свяжите его сейчас, чтобы сохранить доступ к прежним файлам.\n\nНажмите «Нет», только если хотите новое отдельное пространство.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
+                )
+                == QMessageBox.StandardButton.Yes
+            ):
+                username, ok = QInputDialog.getText(
+                    self, "Старый аккаунт сервера", "Логин старого аккаунта:"
+                )
                 if not ok:
                     return
-                password, ok = QInputDialog.getText(self, 'Подтверждение старого аккаунта', 'Старый пароль этого сервера:', QLineEdit.EchoMode.Password)
+                password, ok = QInputDialog.getText(
+                    self,
+                    "Подтверждение старого аккаунта",
+                    "Старый пароль этого сервера:",
+                    QLineEdit.EchoMode.Password,
+                )
                 if not ok:
                     return
-                legacy = {'username': username, 'password': password}
+                legacy = {"username": username, "password": password}
+
             def connect():
-                grant = authority.ticket(row['id'])
-                ticket = 'csi_' + grant['ticket']
-                candidate = ClientApi(row['url'], token=ticket)
+                grant = authority.ticket(row["id"])
+                ticket = "csi_" + grant["ticket"]
+                candidate = ClientApi(row["url"], token=ticket)
                 try:
                     if legacy:
-                        candidate._json_request('/v1/identity/link-legacy', method='POST', payload={'ticket': ticket, **legacy})
-                        grant = authority.ticket(row['id'])
-                        ticket = 'csi_' + grant['ticket']
+                        candidate._json_request(
+                            "/v1/identity/link-legacy",
+                            method="POST",
+                            payload={"ticket": ticket, **legacy},
+                        )
+                        grant = authority.ticket(row["id"])
+                        ticket = "csi_" + grant["ticket"]
                         candidate.token = ticket
-                    device = candidate._json_request('/v1/auth/identity-session')['device']
-                    health = {**candidate.health(), 'server_name': row['name']}
+                    device = candidate._json_request("/v1/auth/identity-session")["device"]
+                    health = {**candidate.health(), "server_name": row["name"]}
                 finally:
                     candidate.close()
-                return {'pairing': {'device': device, 'device_token': ticket}, 'health': health,
-                        'server_url': row['url'], 'profile_id': self.profile.profile_id}
-            profile = next((p for p in self.store.list_profiles() if p.server_id == row['id'] or (legacy and p.server_url.rstrip('/') == row['url'].rstrip('/'))), None)
+                return {
+                    "pairing": {"device": device, "device_token": ticket},
+                    "health": health,
+                    "server_url": row["url"],
+                    "profile_id": self.profile.profile_id,
+                }
+
+            profile = next(
+                (
+                    p
+                    for p in self.store.list_profiles()
+                    if p.server_id == row["id"]
+                    or (legacy and p.server_url.rstrip("/") == row["url"].rstrip("/"))
+                ),
+                None,
+            )
             if profile is None:
                 profile = self.store.add_profile()
-                profile.server_id = row['id']
-                profile.server_url = row['url']
-                profile.server_name = row['name']
+                profile.server_id = row["id"]
+                profile.server_url = row["url"]
+                profile.server_name = row["name"]
                 self.store.save(profile)
             self._activate_profile(self.store.set_active(profile.profile_id))
             self._show_page(self.home_page)
             self._set_identity_busy(True)
+
             def connected(result):
                 self._set_identity_busy(False)
                 self._pairing_complete(result)
+
             self._start_task(connect, connected, self._identity_login_failed)
+
         def login():
             if authority.vault.load():
                 try:
-                    return authority.request('/v2/servers')['servers']
+                    return authority.request("/v2/servers")["servers"]
                 except (ValueError, OSError):
                     pass
             return authority.login()
+
         self._start_task(login, finish, self._identity_login_failed)
 
-    def _set_identity_busy(self,busy):
-        self._identity_busy=busy
+    def _set_identity_busy(self, busy):
+        self._identity_busy = busy
         self.home_page.identity_button.setEnabled(not busy)
-        self.home_page.identity_button.setText('Подтвердите вход в браузере…' if busy else 'Войти')
+        self.home_page.identity_button.setText("Подтвердите вход в браузере…" if busy else "Войти")
         self.server_select_button.setEnabled(not busy)
 
-    def _identity_login_failed(self,message):
+    def _identity_login_failed(self, message):
         self._set_identity_busy(False)
         self.home_page.status.setText(message)
-        self.statusBar().showMessage(message,15000)
+        self.statusBar().showMessage(message, 15000)
 
     def open_drive_setup(self):
         self._show_page(self.drive_page)
-        self.account_status.setText('Войдите, затем включите «Диск в Проводнике» и выберите букву ниже. Подключение использует ваш аккаунт.')
+        self.account_status.setText(
+            "Войдите, затем включите «Диск в Проводнике» и выберите букву ниже. Подключение использует ваш аккаунт."
+        )
 
     def open_advanced_settings(self):
-        menu=QMenu(self)
-        for label,target in [('Прежний вход',self.connection_page),('Сохранённые подключения',self.home_page),('Обновления',self.update_page),('Помощь',self.help_page)]:
-            menu.addAction(label,lambda checked=False,page=target:self._show_page(page))
+        menu = QMenu(self)
+        for label, target in [
+            ("Прежний вход", self.connection_page),
+            ("Сохранённые подключения", self.home_page),
+            ("Обновления", self.update_page),
+            ("Помощь", self.help_page),
+        ]:
+            menu.addAction(label, lambda checked=False, page=target: self._show_page(page))
         menu.exec(self.mapToGlobal(self.rect().center()))
 
     def show_owner_guide(self):
-        QMessageBox.information(self, 'Запустить свой сервер',
-            '1. Установите и откройте Cloud Storage Server Manager на Windows.\n'
-            '2. На главной нажмите «Настроить сервер по шагам»: создайте аккаунт, проверьте диски и интернет-доступ.\n'
-            '3. Нажмите «Пригласить человека» и скопируйте приглашение.\n'
-            '4. В клиенте нажмите «Выбрать сервер / открыть приглашение», вставьте код и войдите в свой аккаунт.\n'
-            'Если новое устройство ожидает разрешения: Server Manager → Главная → Подтвердить новые устройства.')
+        QMessageBox.information(
+            self,
+            "Запустить свой сервер",
+            "1. Установите и откройте Cloud Storage Server Manager на Windows.\n"
+            "2. На главной нажмите «Настроить сервер по шагам»: создайте аккаунт, проверьте диски и интернет-доступ.\n"
+            "3. Нажмите «Пригласить человека» и скопируйте приглашение.\n"
+            "4. В клиенте нажмите «Выбрать сервер / открыть приглашение», вставьте код и войдите в свой аккаунт.\n"
+            "Если новое устройство ожидает разрешения: Server Manager → Главная → Подтвердить новые устройства.",
+        )
 
     def choose_network_server(self):
         dialog = DirectoryDialog(self.store.data_directory, self)
@@ -1281,27 +1422,41 @@ class ClientWindow(QMainWindow):
         self.select_catalog_server(dialog.selected)
 
     def select_catalog_server(self, server):
-        profile = next((item for item in self.store.list_profiles()
-                        if (item.network_id == server['network_id'] and item.server_id == server['id'])
-                        or (not item.server_id and item.server_url == server['url'])), None)
+        profile = next(
+            (
+                item
+                for item in self.store.list_profiles()
+                if (item.network_id == server["network_id"] and item.server_id == server["id"])
+                or (not item.server_id and item.server_url == server["url"])
+            ),
+            None,
+        )
         if profile is None:
             profile = self.store.add_profile()
-        profile.extra_fields['public_registration'] = server.get('registration') == 'open'
-        profile.network_id = server['network_id']
-        profile.server_id = server['id']
-        profile.server_url = server['url']
-        profile.server_name = server['name']
-        profile.certificate_fingerprint = ''
-        profile.trusted_endpoints = {server['url']: ''}
+        profile.extra_fields["public_registration"] = server.get("registration") == "open"
+        profile.network_id = server["network_id"]
+        profile.server_id = server["id"]
+        profile.server_url = server["url"]
+        profile.server_name = server["name"]
+        profile.certificate_fingerprint = ""
+        profile.trusted_endpoints = {server["url"]: ""}
         self.store.save(profile)
         self._activate_profile(profile)
-        self.selected_server_label.setText('Сервер: ' + server['name'])
+        self.selected_server_label.setText("Сервер: " + server["name"])
         self._show_page(self.files_page if self.token else self.connection_page)
         self.home_page.set_profiles(self.store.list_profiles())
-        self.signup_toggle.setText('Создать аккаунт · 100 ГБ' if server.get('registration') == 'open' else 'Создать аккаунт по приглашению')
-        self.signup_button.setText('Создать аккаунт' if server.get('registration') == 'open' else 'Создать аккаунт по приглашению')
-        self.signup_code.setText(server.get('signup', ''))
-        if server.get('signup') and not self.token:
+        self.signup_toggle.setText(
+            "Создать аккаунт · 100 ГБ"
+            if server.get("registration") == "open"
+            else "Создать аккаунт по приглашению"
+        )
+        self.signup_button.setText(
+            "Создать аккаунт"
+            if server.get("registration") == "open"
+            else "Создать аккаунт по приглашению"
+        )
+        self.signup_code.setText(server.get("signup", ""))
+        if server.get("signup") and not self.token:
             self.toggle_registration(True)
 
     def toggle_registration(self, enabled=None):
@@ -1309,8 +1464,12 @@ class ClientWindow(QMainWindow):
             enabled = self.signup_code.isHidden()
         for widget in (self.signup_code, self.signup_repeat, self.signup_button):
             widget.setVisible(bool(enabled))
-        self.signup_code.setVisible(bool(enabled) and not self.profile.extra_fields.get("public_registration"))
-        self.signup_toggle.setText('Скрыть создание аккаунта' if enabled else 'Нет аккаунта? Создать по приглашению')
+        self.signup_code.setVisible(
+            bool(enabled) and not self.profile.extra_fields.get("public_registration")
+        )
+        self.signup_toggle.setText(
+            "Скрыть создание аккаунта" if enabled else "Нет аккаунта? Создать по приглашению"
+        )
 
     def register_new_account(self):
         if not self.signup_button.isEnabled() or not self.account_login_button.isEnabled():
@@ -1319,17 +1478,23 @@ class ClientWindow(QMainWindow):
         password = self.password.text()
         code = self.signup_code.text().strip()
         if len(username) < 3 or len(password) < 8 or password != self.signup_repeat.text():
-            QMessageBox.warning(self, 'Проверьте данные', 'Нужны логин от 3 символов и совпадающие пароли от 8 символов.')
+            QMessageBox.warning(
+                self,
+                "Проверьте данные",
+                "Нужны логин от 3 символов и совпадающие пароли от 8 символов.",
+            )
             return
-        if not code and self.profile.extra_fields.get('public_registration'):
+        if not code and self.profile.extra_fields.get("public_registration"):
             profile_id, url = self.profile.profile_id, self.profile.server_url
             self.signup_button.setEnabled(False)
+
             def signup():
                 candidate = ClientApi(url)
                 try:
                     return candidate.signup(username, password)
                 finally:
                     candidate.close()
+
             def created(result):
                 self.signup_button.setEnabled(True)
                 if profile_id != self.profile.profile_id:
@@ -1338,44 +1503,61 @@ class ClientWindow(QMainWindow):
                 self.signup_repeat.clear()
                 for widget in (self.signup_code, self.signup_repeat, self.signup_button):
                     widget.hide()
-                self.connection_detail.setText('Аккаунт создан. Введите выбранный пароль и нажмите «Войти». Лимит: 100 ГБ.')
+                self.connection_detail.setText(
+                    "Аккаунт создан. Введите выбранный пароль и нажмите «Войти». Лимит: 100 ГБ."
+                )
                 self.home_page.set_profiles(self.store.list_profiles())
+
             def failed(message):
                 self.signup_button.setEnabled(True)
                 self._connection_failed_for(profile_id, message)
+
             self._start_task(signup, created, failed)
             return
         try:
-            if code.startswith('CSJ1.'):
+            if code.startswith("CSJ1."):
                 group, _, server, code = parse_invitation(code)
                 if group != self.profile.network_id or server != self.profile.server_id:
-                    raise ValueError('Приглашение выдано для другого сервера. Откройте его через «Выбрать сервер».')
+                    raise ValueError(
+                        "Приглашение выдано для другого сервера. Откройте его через «Выбрать сервер»."
+                    )
             import re
-            if not re.fullmatch(r'CSA1\.[A-Za-z0-9_-]{43}', code):
-                raise ValueError('Нужно приглашение владельца для создания аккаунта.')
+
+            if not re.fullmatch(r"CSA1\.[A-Za-z0-9_-]{43}", code):
+                raise ValueError("Нужно приглашение владельца для создания аккаунта.")
         except ValueError as error:
-            QMessageBox.warning(self, 'Проверьте приглашение', str(error))
+            QMessageBox.warning(self, "Проверьте приглашение", str(error))
             return
         profile_id = self.profile.profile_id
         url = self.profile.server_url
-        device_name = self.device_name.text().strip() or 'Мой компьютер'
+        device_name = self.device_name.text().strip() or "Мой компьютер"
         self.signup_button.setEnabled(False)
+
         def register():
             candidate = ClientApi(url)
             try:
-                return {'health': candidate.health(), 'pairing': candidate.register_account(
-                    username, password, code, device_name, platform.system()),
-                    'profile_id': profile_id, 'server_url': url, 'fingerprint': ''}
+                return {
+                    "health": candidate.health(),
+                    "pairing": candidate.register_account(
+                        username, password, code, device_name, platform.system()
+                    ),
+                    "profile_id": profile_id,
+                    "server_url": url,
+                    "fingerprint": "",
+                }
             finally:
                 candidate.close()
+
         def done(result):
             self.signup_button.setEnabled(True)
             self.signup_code.clear()
             self.signup_repeat.clear()
             self._pairing_complete(result)
+
         def failed(message):
             self.signup_button.setEnabled(True)
             self._connection_failed_for(profile_id, message)
+
         self._start_task(register, done, failed)
 
     def login_new_device(self) -> None:
@@ -1416,8 +1598,11 @@ class ClientWindow(QMainWindow):
                     username, password, device_name, platform.system()
                 )
                 if not result.get("remote_session_token"):
-                    legacy_api = ClientApi(candidate, token=result["device_token"],
-                                           certificate_fingerprint=candidate_fingerprint)
+                    legacy_api = ClientApi(
+                        candidate,
+                        token=result["device_token"],
+                        certificate_fingerprint=candidate_fingerprint,
+                    )
                     try:
                         session = legacy_api.create_remote_session(username, password)
                         result["remote_session_token"] = session["session_token"]
@@ -1470,7 +1655,9 @@ class ClientWindow(QMainWindow):
         self.fingerprint.setText(selected_fingerprint)
         self.profile.server_url = selected_url
         self.profile.certificate_fingerprint = selected_fingerprint
-        self.profile.trusted_endpoints = dict(payload.get("trusted_endpoints") or {selected_url: selected_fingerprint})
+        self.profile.trusted_endpoints = dict(
+            payload.get("trusted_endpoints") or {selected_url: selected_fingerprint}
+        )
         health = payload.get("health", {})
         self.profile.server_name = str(health.get("server_name") or "Домашнее облако")
         self.profile.device_id = str(device.get("id", ""))
@@ -1505,13 +1692,15 @@ class ClientWindow(QMainWindow):
                 f"Логин: {initial_username}\nПароль: {initial_password}\n\n"
                 "Данные уже скопированы в буфер обмена. Их можно изменить во вкладке «Аккаунт».",
             )
-        elif pairing_state == 'trusted':
-            self.connection_detail.setText('Вы вошли. Загружаем личное пространство…')
+        elif pairing_state == "trusted":
+            self.connection_detail.setText("Вы вошли. Загружаем личное пространство…")
             self.home_page.set_profiles(self.store.list_profiles())
             self.refresh_connection()
             self._show_page(self.files_page)
         else:
-            self.connection_detail.setText('Вход ожидает подтверждения владельца закрытого сервера. Server Manager → Главная → Подтвердить новые устройства.')
+            self.connection_detail.setText(
+                "Вход ожидает подтверждения владельца закрытого сервера. Server Manager → Главная → Подтвердить новые устройства."
+            )
 
     def _account_api(self) -> ClientApi:
         if not self.token or self.profile.device_status != "trusted":
@@ -1524,11 +1713,15 @@ class ClientWindow(QMainWindow):
         )
 
     def refresh_account(self) -> None:
-        unified = bool(self.token and self.token.startswith('csi_'))
+        unified = bool(self.token and self.token.startswith("csi_"))
         self.identity_account_button.setVisible(unified)
         self.account_new_password_button.setVisible(not unified)
         self.account_save_button.setVisible(not unified)
-        self.account_help_text.setText('Email, пароль, защита входа и устройства управляются в личном кабинете Cloud Storage.' if unified else 'Логин и пароль сохраняются в защищённом хранилище Windows.')
+        self.account_help_text.setText(
+            "Email, пароль, защита входа и устройства управляются в личном кабинете Cloud Storage."
+            if unified
+            else "Логин и пароль сохраняются в защищённом хранилище Windows."
+        )
         self.account_username.setEnabled(not unified)
         self.account_current_password.setEnabled(not unified)
         self.account_save_button.setEnabled(not unified)
@@ -1550,11 +1743,23 @@ class ClientWindow(QMainWindow):
             self.profile.username = username
             self.store.save(self.profile)
             role = "Администратор" if account.get("role") == "admin" else "Пользователь"
-            quota = account.get('quota_bytes')
-            quota_text = f" · Лимит: {quota / 1024**3:g} ГБ" if quota else ''
-            access = '\n'.join(f'{item.server_name} · @{item.username}' for item in self.store.list_profiles() if item.username and DeviceTokenVault(self.store.data_directory, item.profile_id).load())
-            self.account_status.setText(f"Аккаунт активен · Роль: {role}{quota_text}\nВаши сохранённые серверы:\n{access}" + ('\nЕдиный аккаунт: пароль, email и устройства управляются на сайте Cloud Storage.' if unified else ''))
-            self.home_page.account.setText(f'@{username}{quota_text}')
+            quota = account.get("quota_bytes")
+            quota_text = f" · Лимит: {quota / 1024**3:g} ГБ" if quota else ""
+            access = "\n".join(
+                f"{item.server_name} · @{item.username}"
+                for item in self.store.list_profiles()
+                if item.username
+                and DeviceTokenVault(self.store.data_directory, item.profile_id).load()
+            )
+            self.account_status.setText(
+                f"Аккаунт активен · Роль: {role}{quota_text}\nВаши сохранённые серверы:\n{access}"
+                + (
+                    "\nЕдиный аккаунт: пароль, email и устройства управляются на сайте Cloud Storage."
+                    if unified
+                    else ""
+                )
+            )
+            self.home_page.account.setText(f"@{username}{quota_text}")
 
         def failed(message: str) -> None:
             self.account_refresh_button.setEnabled(True)
@@ -1563,16 +1768,21 @@ class ClientWindow(QMainWindow):
         self._start_task(lambda: self._account_api().account(), loaded, failed)
 
     def save_account_credentials(self) -> None:
-        if self.token and self.token.startswith('csi_'):
+        if self.token and self.token.startswith("csi_"):
             from cloud_storage.client.identity import IDENTITY_ORIGIN
-            QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN+'/account/#view=account'))
+
+            QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + "/account/#view=account"))
             return
         username = self.account_username.text().strip().casefold()
         new_password = self.account_new_password.text()
         repeated = self.account_repeat_password.text()
         current_password = self.account_current_password.text()
         if not current_password:
-            QMessageBox.warning(self, "Введите текущий пароль", "Для изменения логина или пароля подтвердите текущий пароль.")
+            QMessageBox.warning(
+                self,
+                "Введите текущий пароль",
+                "Для изменения логина или пароля подтвердите текущий пароль.",
+            )
             return
         if len(username) < 3:
             QMessageBox.warning(self, "Проверьте данные", "Введите логин длиной от 3 символов.")
@@ -1622,21 +1832,28 @@ class ClientWindow(QMainWindow):
         def update_credentials():
             candidate = self._account_api()
             try:
-                account = candidate.change_account_credentials(username=username,
-                    new_password=new_password or None, current_password=current_password)
+                account = candidate.change_account_credentials(
+                    username=username,
+                    new_password=new_password or None,
+                    current_password=current_password,
+                )
                 if new_password:
-                    account['new_remote_session'] = candidate.create_remote_session(username, new_password)['session_token']
+                    account["new_remote_session"] = candidate.create_remote_session(
+                        username, new_password
+                    )["session_token"]
                 return account
             finally:
                 candidate.close()
+
         self._start_task(update_credentials, changed, failed)
 
     def open_identity_account(self) -> None:
         from cloud_storage.client.identity import IDENTITY_ORIGIN
-        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/#view=account'))
+
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + "/account/#view=account"))
 
     def _begin_new_password(self) -> None:
-        if self.token and self.token.startswith('csi_'):
+        if self.token and self.token.startswith("csi_"):
             self.save_account_credentials()
             return
         self.account_new_password.setEnabled(True)
@@ -1751,7 +1968,8 @@ class ClientWindow(QMainWindow):
                 (profile.server_url, profile.certificate_fingerprint, False)
             ]
             candidates.extend(
-                (url, fingerprint, True) for url, fingerprint in profile.trusted_endpoints.items()
+                (url, fingerprint, True)
+                for url, fingerprint in profile.trusted_endpoints.items()
                 if url.rstrip("/") != profile.server_url.rstrip("/")
             )
             errors: list[str] = []
@@ -1778,10 +1996,10 @@ class ClientWindow(QMainWindow):
                     try:
                         status = api.pairing_status()
                     except ClientApiError as exc:
-                        if (
-                            exc.status_code in {401, 403}
-                            and exc.detail in {"device token is invalid", "invalid device token"}
-                        ):
+                        if exc.status_code in {401, 403} and exc.detail in {
+                            "device token is invalid",
+                            "invalid device token",
+                        }:
                             return {
                                 "status": {"status": "reconnect_required"},
                                 "spaces": [],
@@ -1809,10 +2027,10 @@ class ClientWindow(QMainWindow):
                         api.close()
                 if not discovery_attempted:
                     discovery_attempted = True
-                    identity_pin = profile.certificate_fingerprint or next((pin for pin in profile.trusted_endpoints.values() if pin), "")
-                    expected_fingerprint = identity_pin.replace(
-                        ":", ""
-                    ).casefold()
+                    identity_pin = profile.certificate_fingerprint or next(
+                        (pin for pin in profile.trusted_endpoints.values() if pin), ""
+                    )
+                    expected_fingerprint = identity_pin.replace(":", "").casefold()
                     if not expected_fingerprint:
                         continue
                     try:
@@ -2213,8 +2431,12 @@ class ClientWindow(QMainWindow):
         space_id = str(self.space_selector.currentData() or "")
         space = next((item for item in self.spaces if str(item.get("id")) == space_id), {})
         self.upload_button.setEnabled(self.api is not None and bool(space.get("can_upload", False)))
-        self.delete_file_button.setEnabled(self.api is not None and bool(space.get("can_delete", False)))
-        self.share_file_button.setEnabled(self.api is not None and bool(space.get("can_share", False)))
+        self.delete_file_button.setEnabled(
+            self.api is not None and bool(space.get("can_delete", False))
+        )
+        self.share_file_button.setEnabled(
+            self.api is not None and bool(space.get("can_share", False))
+        )
 
     def refresh_entries(self) -> None:
         if not self.api or not self.space_selector.currentData():
@@ -2283,8 +2505,7 @@ class ClientWindow(QMainWindow):
             self.files_table.setItem(row, 3, QTableWidgetItem(modified))
             share = QPushButton("↗ Ссылка")
             share.setEnabled(
-                entry.get("type") == "file"
-                and bool(self._current_space().get("can_share", False))
+                entry.get("type") == "file" and bool(self._current_space().get("can_share", False))
             )
             share.clicked.connect(lambda _checked=False, item=entry: self.share_selected(item))
             self.files_table.setCellWidget(row, 4, share)
@@ -2461,7 +2682,10 @@ class ClientWindow(QMainWindow):
                 continue
             if self._transfer_retry_after.get(transfer.id, 0) > now:
                 continue
-            if transfer.server_url.rstrip("/") not in {current_server, *self.profile.trusted_endpoints}:
+            if transfer.server_url.rstrip("/") not in {
+                current_server,
+                *self.profile.trusted_endpoints,
+            }:
                 self.transfer_store.set_status(
                     transfer.id,
                     "paused",
@@ -2487,7 +2711,10 @@ class ClientWindow(QMainWindow):
             self.transfer_store.set_status(transfer_id, "paused", "Нет подключения")
             return {"id": transfer_id, "network_error": False}
         api = ClientApi(
-            self.profile.server_url if transfer.server_url.rstrip("/") in {self.profile.server_url.rstrip("/"), *self.profile.trusted_endpoints} else transfer.server_url,
+            self.profile.server_url
+            if transfer.server_url.rstrip("/")
+            in {self.profile.server_url.rstrip("/"), *self.profile.trusted_endpoints}
+            else transfer.server_url,
             token=token,
             certificate_fingerprint=self.profile.certificate_fingerprint,
             remote_session=self.remote_session,
@@ -2596,7 +2823,8 @@ class ClientWindow(QMainWindow):
                 offset = acknowledged
                 self.transfer_store.update_progress(transfer.id, offset)
         api.complete_resumable_upload(
-            upload_id, should_continue=lambda: self._transfer_should_continue(transfer.id),
+            upload_id,
+            should_continue=lambda: self._transfer_should_continue(transfer.id),
         )
         self.transfer_store.update_progress(transfer.id, transfer.total_bytes)
         self.transfer_store.set_status(transfer.id, "completed")
@@ -2660,7 +2888,9 @@ class ClientWindow(QMainWindow):
         if payload.get("network_error"):
             attempt = self._transfer_retry_attempts.get(transfer_id, 0) + 1
             self._transfer_retry_attempts[transfer_id] = attempt
-            self._transfer_retry_after[transfer_id] = time.monotonic() + retry_delay(attempt, payload.get("retry_after"))
+            self._transfer_retry_after[transfer_id] = time.monotonic() + retry_delay(
+                attempt, payload.get("retry_after")
+            )
         else:
             self._transfer_retry_after.pop(transfer_id, None)
             self._transfer_retry_attempts.pop(transfer_id, None)
@@ -2859,7 +3089,8 @@ class ClientWindow(QMainWindow):
             "cancelled": "Отменено",
         }
         if (
-            transfer.status == "running" and transfer.direction == "upload"
+            transfer.status == "running"
+            and transfer.direction == "upload"
             and transfer.transferred_bytes == transfer.total_bytes
         ):
             labels["running"] = "Проверка файла на сервере"
@@ -3308,7 +3539,7 @@ class ClientWindow(QMainWindow):
             action.setChecked(self.stack.widget(index) is page)
         if self.stack.currentIndex() < len(self.nav_actions):
             self.navigation.set_current_section(self.nav_actions[self.stack.currentIndex()].text())
-        for target,button in getattr(self,'primary_navigation',{}).items():
+        for target, button in getattr(self, "primary_navigation", {}).items():
             button.setChecked(target is page)
         if page is self.offline_page:
             self.refresh_offline_index()

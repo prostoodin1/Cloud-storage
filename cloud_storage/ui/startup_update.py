@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from PySide6.QtCore import QThreadPool, QTimer
 from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout

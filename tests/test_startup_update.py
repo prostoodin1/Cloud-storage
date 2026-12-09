@@ -3,19 +3,24 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from cloud_storage.ui.startup_update import StartupUpdate
-from cloud_storage.ui.startup_update import check_before_start
+from cloud_storage.ui.startup_update import StartupUpdate, check_before_start
 from cloud_storage.updates import UpdateInfo, UpdatePackage, UpdatePreferences
 
 
 def update_info(version="99.0.0"):
-    return UpdateInfo("client", version, "stable", "", "Test",
-                      UpdatePackage("https://example.com/setup.exe", "a" * 64, 3, "setup.exe"))
+    return UpdateInfo(
+        "client",
+        version,
+        "stable",
+        "",
+        "Test",
+        UpdatePackage("https://example.com/setup.exe", "a" * 64, 3, "setup.exe"),
+    )
 
 
 @pytest.fixture
 def gate():
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     events = []
     service = SimpleNamespace(
         load_preferences=lambda: UpdatePreferences(policy="install", channel="stable"),
@@ -59,8 +64,10 @@ def test_rejected_dialog_ignores_late_worker_result(gate, monkeypatch):
 
 def test_failed_installer_keeps_workspace_available(gate, tmp_path):
     dialog, events = gate
+
     def reject(*args):
         raise OSError("UAC cancelled")
+
     dialog.service.launch_installer = reject
     dialog.downloaded(update_info(), tmp_path / "setup.exe")
     assert not dialog.installing

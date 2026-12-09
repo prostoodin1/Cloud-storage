@@ -30,6 +30,9 @@ Inspect each package's installed `.dist-info` license files, Go module license
 files and any bundled notices for the exact versions being redistributed.
 Mobile dependencies are declared separately in `mobile/package.json` and
 `mobile/pnpm-lock.yaml`; their licenses are not covered by this index.
+The b16 Android additions `react-native-svg` 15.15.4 and `expo-linear-gradient`
+57.0.2 use the MIT license. Their full notices are retained in
+`mobile/native-documents/THIRD-PARTY-NOTICES.txt` and packaged in Android assets.
 
 For a release, preserve applicable notices and license texts in the actual
 distribution. Adding this index does not retroactively change the contents of

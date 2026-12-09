@@ -54,6 +54,9 @@ module.exports = config => {
       if (!name.endsWith('.java')) continue;
       await fs.copyFile(path.join(__dirname, '../native-documents', name), path.join(target, name));
     }
+    const notices = path.join(config.modRequest.platformProjectRoot, 'app/src/main/assets');
+    await fs.mkdir(notices, {recursive: true});
+    await fs.copyFile(path.join(__dirname, '../native-documents/THIRD-PARTY-NOTICES.txt'), path.join(notices, 'THIRD-PARTY-NOTICES.txt'));
     return config;
   }]);
 };

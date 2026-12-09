@@ -1,3 +1,4 @@
+param([switch]$UseExistingBuild)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $venvPython = Join-Path $projectRoot '.venv\Scripts\python.exe'
@@ -10,7 +11,10 @@ $python = if ($env:CLOUD_STORAGE_PYTHON) {
 }
 $version = (& $python -c "from cloud_storage import __version__; print(__version__)").Trim()
 $releaseRoot = Join-Path $projectRoot "work\release-$version"
-$env:CLOUD_STORAGE_BUILD_DIST = Join-Path $releaseRoot 'dist'
+$env:CLOUD_STORAGE_PYTHON = $python
+$env:CLOUD_STORAGE_BUILD_DIST = if ($UseExistingBuild) {
+    if ($env:CLOUD_STORAGE_BUILD_DIST) { $env:CLOUD_STORAGE_BUILD_DIST } else { Join-Path $projectRoot 'dist' }
+} else { Join-Path $releaseRoot 'dist' }
 $env:CLOUD_STORAGE_BUILD_WORK = Join-Path $releaseRoot 'build'
 $compilerCandidates = @(
     $env:CLOUD_STORAGE_ISCC,
@@ -23,8 +27,16 @@ if (-not $compiler) {
     throw 'Inno Setup 6 was not found. Install it and run the build again.'
 }
 
-& (Join-Path $PSScriptRoot 'build.ps1')
-if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
+if ($UseExistingBuild) {
+    foreach ($component in @('CloudStorageServerManager','CloudStorageContainerManager','CloudStorageServerCore','CloudStorageLegacyCore','CloudStorageServerService','CloudStorageClient')) {
+        $executable = Join-Path $env:CLOUD_STORAGE_BUILD_DIST "$component\$component.exe"
+        if (-not (Test-Path -LiteralPath $executable)) { throw "Build the applications before packaging: $executable" }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $env:CLOUD_STORAGE_BUILD_DIST 'CloudStorageCLI.exe'))) { throw 'Build the CLI before packaging.' }
+} else {
+    & (Join-Path $PSScriptRoot 'build.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
+}
 & (Join-Path $PSScriptRoot 'build-drive.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Drive build failed.' }
 & (Join-Path $PSScriptRoot 'fetch-packaging-deps.ps1')

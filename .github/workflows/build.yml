@@ -48,6 +48,8 @@ jobs:
       - name: Vet native Go Core
         working-directory: core_go
         run: go vet ./...
+      - name: Generate application icons
+        run: python scripts/generate_icon.py
       - name: Build standalone manager
         run: python -m PyInstaller --noconfirm --clean packaging/CloudStorageServer.spec
       - name: Build standalone container manager
@@ -67,10 +69,14 @@ jobs:
       - name: Install Inno Setup for release packaging
         if: runner.os == 'Windows'
         run: choco install innosetup -y --no-progress
+      - name: Build standalone CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/build-cli.ps1
       - name: Build Windows update and installer packages
         if: runner.os == 'Windows'
         shell: pwsh
-        run: scripts/build-installers.ps1
+        run: scripts/build-installers.ps1 -UseExistingBuild
       - name: Package MacBook applications
         if: runner.os == 'macOS'
         run: bash scripts/package-macos.sh

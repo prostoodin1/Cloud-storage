@@ -10,6 +10,7 @@ $python = if ($env:CLOUD_STORAGE_PYTHON) {
 }
 $distRoot = if ($env:CLOUD_STORAGE_BUILD_DIST) { $env:CLOUD_STORAGE_BUILD_DIST } else { Join-Path $projectRoot 'dist' }
 $workRoot = if ($env:CLOUD_STORAGE_BUILD_WORK) { $env:CLOUD_STORAGE_BUILD_WORK } else { Join-Path $projectRoot 'build' }
+$env:CLOUD_STORAGE_PYTHON = $python
 
 & $python -m pytest
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }

@@ -1,0 +1,333 @@
+import asyncio
+import base64
+import hashlib
+import hmac
+import os
+import re
+import shutil
+import sqlite3
+import unicodedata
+import uuid
+from contextlib import contextmanager
+from weakref import WeakValueDictionary
+
+from fastapi import HTTPException
+
+from .database import now
+
+
+def filename(value):
+    value = unicodedata.normalize("NFC", value).strip()
+    if (
+        not value
+        or len(value) > 255
+        or value in {".", ".."}
+        or any(ord(c) < 32 or c in "/\\" for c in value)
+    ):
+        raise HTTPException(422, "Недопустимое имя файла")
+    return value
+
+
+class Files:
+    def __init__(self, db, settings):
+        self.db, self.settings = db, settings
+        self.root = settings.directory.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        for name in ("users", "staging", ".server"):
+            path = self.root / name
+            path.mkdir(exist_ok=True)
+            self.safe(path)
+        key = self.root / ".server" / "share.key"
+        if not key.exists():
+            with key.open("xb") as f:
+                f.write(os.urandom(32))
+        self.safe(key)
+        self.key = key.read_bytes()
+        if len(self.key) != 32:
+            raise RuntimeError("Invalid share key; restore it from backup")
+        self.locks = WeakValueDictionary()
+        self.slots = asyncio.Semaphore(8)
+        # A power loss between rename and SQLite commit must not strand an upload.
+        with db.connect() as connection:
+            pending = connection.execute(
+                "SELECT id,owner FROM uploads WHERE state='uploading'"
+            ).fetchall()
+        for item in pending:
+            stage, target = self.stage(item["id"]), self.blob(item["owner"], item["id"])
+            if not stage.exists() and target.exists():
+                os.replace(target, stage)
+
+    def safe(self, path):
+        if not path.resolve().is_relative_to(self.root):
+            raise RuntimeError("Storage path escaped its directory")
+        for part in [path, *path.parents]:
+            if part == self.root:
+                break
+            if part.is_symlink() or (hasattr(part, "is_junction") and part.is_junction()):
+                raise RuntimeError("Links inside storage are not supported")
+        return path
+
+    def blob(self, owner, ident):
+        if not re.fullmatch("[a-f0-9]{32}", owner) or not re.fullmatch("[a-f0-9]{32}", ident):
+            raise HTTPException(404, "Файл не найден")
+        directory = self.root / "users" / owner
+        self.safe(directory)
+        directory.mkdir(exist_ok=True)
+        return self.safe(directory / ident)
+
+    def stage(self, ident):
+        if not re.fullmatch("[a-f0-9]{32}", ident):
+            raise HTTPException(404, "Загрузка не найдена")
+        return self.safe(self.root / "staging" / ident)
+
+    def entry(self, owner, ident, db=None):
+        if db is None:
+            with self.db.connect() as connection:
+                return self.entry(owner, ident, connection)
+        row = db.execute("SELECT * FROM entries WHERE id=? AND owner=?", (ident, owner)).fetchone()
+        if not row:
+            raise HTTPException(404, "Файл или папка не найдены")
+        return dict(row)
+
+    def parent(self, owner, ident, db):
+        if ident and self.entry(owner, ident, db)["kind"] != "folder":
+            raise HTTPException(400, "Выберите папку")
+
+    def listing(self, owner, parent):
+        with self.db.connect() as db:
+            self.parent(owner, parent, db)
+            rows = db.execute(
+                "SELECT * FROM entries WHERE owner=? AND parent IS ? ORDER BY kind DESC,name COLLATE NOCASE",
+                (owner, parent),
+            ).fetchall()
+            crumbs, node = [], parent
+            while node:
+                item = self.entry(owner, node, db)
+                crumbs.insert(0, {"id": node, "name": item["name"]})
+                node = item["parent"]
+        return {"entries": [dict(r) for r in rows], "breadcrumbs": crumbs}
+
+    @contextmanager
+    def changes(self):
+        try:
+            with self.db.transaction() as db:
+                yield db
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Такое имя уже занято. Выберите другое") from None
+
+    def folder(self, owner, name, parent):
+        ident = uuid.uuid4().hex
+        with self.changes() as db:
+            self.parent(owner, parent, db)
+            db.execute(
+                "INSERT INTO entries(id,owner,parent,name,kind,created,modified) VALUES(?,?,?,?,'folder',?,?)",
+                (ident, owner, parent, filename(name), now(), now()),
+            )
+        return self.entry(owner, ident)
+
+    def rename(self, owner, ident, name):
+        with self.changes() as db:
+            self.entry(owner, ident, db)
+            db.execute(
+                "UPDATE entries SET name=?,modified=? WHERE id=?", (filename(name), now(), ident)
+            )
+        return self.entry(owner, ident)
+
+    def delete(self, owner, ident):
+        with self.db.transaction() as db:
+            self.entry(owner, ident, db)
+            rows = db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT e.id FROM entries e JOIN tree t ON e.id=t.id WHERE e.kind='file'",
+                (ident, owner),
+            ).fetchall()
+            db.execute("DELETE FROM entries WHERE id=? AND owner=?", (ident, owner))
+        for row in rows:
+            try:
+                self.blob(owner, row["id"]).unlink(missing_ok=True)
+            except PermissionError:
+                pass  # An existing download may hold the file until its response closes.
+        return {"message": "Удалено"}
+
+    def upload(self, owner, name, parent, size, sha256):
+        ident, name = uuid.uuid4().hex, filename(name)
+        with self.db.transaction() as db:
+            self.parent(owner, parent, db)
+            if (
+                db.execute(
+                    "SELECT 1 FROM entries WHERE owner=? AND parent IS ? AND name=? COLLATE NOCASE",
+                    (owner, parent, name),
+                ).fetchone()
+                or db.execute(
+                    "SELECT 1 FROM uploads WHERE owner=? AND parent IS ? AND name=? COLLATE NOCASE AND state IN ('uploading','verifying')",
+                    (owner, parent, name),
+                ).fetchone()
+            ):
+                raise HTTPException(409, "Имя уже занято файлом или незавершённой загрузкой")
+            active = db.execute(
+                "SELECT count(*) FROM uploads WHERE owner=? AND state IN ('uploading','verifying')",
+                (owner,),
+            ).fetchone()[0]
+            if active >= 10:
+                raise HTTPException(429, "Завершите или отмените предыдущие загрузки")
+            reserved = db.execute(
+                "SELECT coalesce(sum(size-received),0) FROM uploads WHERE state IN ('uploading','verifying')"
+            ).fetchone()[0]
+            if (
+                shutil.disk_usage(self.root).free - reserved - size
+                < self.settings.minimum_free_bytes
+            ):
+                raise HTTPException(507, "На сервере недостаточно свободного места")
+            used = db.execute(
+                "SELECT coalesce(sum(size),0) FROM entries WHERE owner=?", (owner,)
+            ).fetchone()[0]
+            pending = db.execute(
+                "SELECT coalesce(sum(size),0) FROM uploads WHERE owner=? AND state IN ('uploading','verifying')",
+                (owner,),
+            ).fetchone()[0]
+            if (
+                self.settings.quota_bytes is not None
+                and used + pending + size > self.settings.quota_bytes
+            ):
+                raise HTTPException(507, "Недостаточно места в вашем хранилище")
+            self.stage(ident).touch(exist_ok=False)
+            db.execute(
+                "INSERT INTO uploads(id,owner,parent,name,size,sha256,expires,created) VALUES(?,?,?,?,?,?,?,?)",
+                (ident, owner, parent, name, size, sha256, now() + 7 * 86400, now()),
+            )
+        return self.status(owner, ident)
+
+    def status(self, owner, ident):
+        with self.db.connect() as db:
+            row = db.execute(
+                "SELECT * FROM uploads WHERE id=? AND owner=?", (ident, owner)
+            ).fetchone()
+        if not row:
+            raise HTTPException(404, "Загрузка не найдена")
+        return dict(row)
+
+    async def append(self, owner, ident, offset, request):
+        async with self.slots, self.locks.setdefault(ident, asyncio.Lock()):
+            item = self.status(owner, ident)
+            if item["state"] != "uploading" or item["received"] != offset:
+                raise HTTPException(409, "Проверьте смещение загрузки")
+            path, written = self.stage(ident), 0
+            with path.open("r+b") as f:
+                if f.seek(0, 2) < offset:
+                    raise HTTPException(
+                        409, "Данные загрузки повреждены. Отмените и начните заново"
+                    )
+                f.truncate(offset)
+                f.seek(offset)
+                try:
+                    async for block in request.stream():
+                        written += len(block)
+                        if (
+                            written > self.settings.max_chunk_bytes
+                            or offset + written > item["size"]
+                        ):
+                            raise HTTPException(413, "Превышен размер части загрузки")
+                        f.write(block)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    with self.db.transaction() as db:
+                        changed = db.execute(
+                            "UPDATE uploads SET received=?,expires=? WHERE id=? AND state='uploading' AND received=?",
+                            (offset + written, now() + 7 * 86400, ident, offset),
+                        ).rowcount
+                        if not changed:
+                            raise HTTPException(409, "Загрузка отменена")
+                except BaseException:
+                    f.truncate(offset)
+                    raise
+            return self.status(owner, ident)
+
+    async def complete(self, owner, ident):
+        async with self.slots, self.locks.setdefault(ident, asyncio.Lock()):
+            item = self.status(owner, ident)
+            if item["state"] == "complete":
+                return item
+            if item["state"] != "uploading" or item["received"] != item["size"]:
+                raise HTTPException(409, "Сначала загрузите все части файла")
+            path = self.stage(ident)
+
+            def checksum():
+                with path.open("rb") as f:
+                    return hashlib.file_digest(f, "sha256").hexdigest()
+
+            if await asyncio.to_thread(checksum) != item["sha256"]:
+                raise HTTPException(
+                    422, "Контрольная сумма не совпала. Отмените загрузку и повторите"
+                )
+            entry = ident
+            target = self.blob(owner, entry)
+            with self.changes() as db:
+                self.parent(owner, item["parent"], db)
+                if not db.execute(
+                    "SELECT 1 FROM uploads WHERE id=? AND state='uploading'", (ident,)
+                ).fetchone():
+                    raise HTTPException(409, "Загрузка отменена")
+                # Copying is unnecessary: both paths live on the same storage volume.
+                os.replace(path, target)
+                try:
+                    db.execute(
+                        "INSERT INTO entries(id,owner,parent,name,kind,size,sha256,created,modified) VALUES(?,?,?,?,'file',?,?,?,?)",
+                        (
+                            entry,
+                            owner,
+                            item["parent"],
+                            item["name"],
+                            item["size"],
+                            item["sha256"],
+                            now(),
+                            now(),
+                        ),
+                    )
+                    db.execute(
+                        "UPDATE uploads SET state='complete',entry=? WHERE id=?", (entry, ident)
+                    )
+                except BaseException:
+                    os.replace(target, path)
+                    raise
+            return self.status(owner, ident)
+
+    async def cancel(self, owner, ident):
+        async with self.locks.setdefault(ident, asyncio.Lock()):
+            self.status(owner, ident)
+            with self.db.transaction() as db:
+                db.execute("DELETE FROM uploads WHERE id=? AND owner=?", (ident, owner))
+            self.stage(ident).unlink(missing_ok=True)
+        return {"message": "Загрузка отменена"}
+
+    def token(self, ident):
+        signature = (
+            base64.urlsafe_b64encode(hmac.digest(self.key, ident.encode(), "sha256"))
+            .decode()
+            .rstrip("=")
+        )
+        return ident + "." + signature
+
+    def share(self, owner, entry, hours):
+        with self.db.transaction() as db:
+            item = self.entry(owner, entry, db)
+            if item["kind"] != "file":
+                raise HTTPException(422, "Ссылку можно создать для файла")
+            ident = uuid.uuid4().hex
+            db.execute(
+                "INSERT INTO shares VALUES(?,?,?,?,0,?)",
+                (ident, entry, owner, now() + hours * 3600, now()),
+            )
+        return {"url": self.settings.origin + "/s/" + self.token(ident), "id": ident}
+
+    def shared(self, token):
+        if not re.fullmatch(r"[a-f0-9]{32}\.[A-Za-z0-9_-]{43}", token) or not hmac.compare_digest(
+            token, self.token(token[:32])
+        ):
+            raise HTTPException(404, "Ссылка недоступна")
+        with self.db.connect() as db:
+            row = db.execute(
+                "SELECT e.*,s.expires FROM shares s JOIN entries e ON e.id=s.entry AND e.owner=s.owner WHERE s.id=? AND s.revoked=0 AND s.expires>?",
+                (token[:32], now()),
+            ).fetchone()
+        if not row:
+            raise HTTPException(404, "Ссылка истекла или отключена")
+        return dict(row)

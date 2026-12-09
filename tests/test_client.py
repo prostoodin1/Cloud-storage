@@ -173,7 +173,7 @@ def test_desktop_client_window_smoke(tmp_path) -> None:
     window.reconnect_timer.stop()
     app.processEvents()
 
-    assert window.stack.count() == 8
+    assert [button.text() for button in window.primary_navigation.values()] == ['Файлы','Передачи','Настройки']
     assert window.home_page is not None
     assert window.account_page is not None
     assert window.help_page.article_list.count() > 0

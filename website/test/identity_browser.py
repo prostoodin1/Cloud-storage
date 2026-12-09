@@ -129,6 +129,9 @@ def main():
                 page.set_viewport_size({'width':390,'height':844})
                 page.screenshot(path=str(output/'mobile.png'),full_page=True)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                page.goto(origin+'/account/#view=members&server=fixture-server')
+                expect(page.locator('#members')).to_be_visible()
+                expect(page.locator('#members-title')).to_contain_text('участники')
                 assert not errors,errors
                 browser.close()
                 print('Passed: real HTTP registration, confirmation, automatic browser session, dashboard, MFA, desktop/mobile layouts. Mail/CAPTCHA isolated; no JS errors.')

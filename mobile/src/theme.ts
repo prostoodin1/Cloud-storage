@@ -1,4 +1,5 @@
 export const colors = {
+  accent: '#bdf46a',
   background: '#0d0f12',
   surface: '#15181d',
   surfaceAlt: '#1b1f25',

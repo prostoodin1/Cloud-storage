@@ -30,8 +30,8 @@ function SettingSwitch({
         disabled={disabled}
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: colors.border, true: colors.redDark }}
-        thumbColor={value ? colors.red : colors.muted}
+        trackColor={{ false: colors.border, true: '#47622c' }}
+        thumbColor={value ? colors.accent : colors.muted}
       />
     </View>
   );
@@ -92,7 +92,7 @@ export function SettingsScreen({
         <Text style={styles.value}>@{profile.username}</Text>
         <Text style={styles.label}>УСТРОЙСТВО</Text>
         <Text style={styles.value}>{profile.deviceName}</Text>
-        <Text style={styles.trusted}>● Подтверждено администратором</Text>
+        <Text style={styles.trusted}>{unified ? '● Вход подтверждён' : '● Подтверждено администратором'}</Text>
       </Card>
 
       {Platform.OS === 'android' ? (
@@ -246,6 +246,6 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 14,
   },
-  spacePillActive: { backgroundColor: colors.red, borderColor: colors.red },
+  spacePillActive: { backgroundColor: '#263322', borderColor: colors.accent },
   spaceText: { color: colors.text, fontWeight: '700' },
 });

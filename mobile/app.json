@@ -3,7 +3,7 @@
     "name": "Cloud Storage",
     "slug": "cloud-storage-mobile",
     "scheme": "cloudstorage",
-    "version": "0.9.22",
+    "version": "0.9.23",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -18,9 +18,9 @@
     },
     "android": {
       "package": "com.cloudstorage.mobile",
-      "versionCode": 25,
+      "versionCode": 26,
       "adaptiveIcon": {
-        "backgroundColor": "#e2383f",
+        "backgroundColor": "#111318",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

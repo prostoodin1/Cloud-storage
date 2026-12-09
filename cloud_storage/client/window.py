@@ -80,6 +80,7 @@ from cloud_storage.pairing import build_pairing_uri, parse_pairing_uri
 from cloud_storage.retry import retry_delay
 from cloud_storage.services.audit_log import AuditLog
 from cloud_storage.ui.navigation import NavigationCapsule
+from cloud_storage.ui.experience import LivingSurface, ActionButton, LinkPage, ScrollPage, brand_mark, text
 from cloud_storage.ui.theme import create_app_icon
 from cloud_storage.ui.update_page import UpdatePage
 from cloud_storage.ui.widgets import (
@@ -208,17 +209,17 @@ class ClientWindow(QMainWindow):
             QTimer.singleShot(250, self._reconcile_drives)
 
     def _build_ui(self) -> None:
-        root = QWidget()
+        root = LivingSurface()
         root.setObjectName("AppRoot")
         self.setCentralWidget(root)
         root.setStyleSheet("""
-            QWidget#AppRoot { background: #0b0e12; }
+            QWidget#AppRoot { background: transparent; }
             QLabel#BrandMark { color: #2d2415; background: #f2cf8b; border-radius: 10px; }
             QFrame[card="true"] { background: #151a21; border: 1px solid #303943;
                 border-radius: 14px; }
             QPushButton[primary="true"]:enabled {
-                color: #2d2415; background: #f2cf8b; border-color: #f2cf8b; }
-            QPushButton[primary="true"]:enabled:hover { background: #ffe1a6; }
+                color: #111318; background: #bdf46a; border-color: #bdf46a; }
+            QPushButton[primary="true"]:enabled:hover { background: #cdf98f; }
             QTableWidget { alternate-background-color: #141a21;
                 selection-background-color: #344150; selection-color: #f4f5f7; }
         """)
@@ -226,9 +227,7 @@ class ClientWindow(QMainWindow):
         outer.setContentsMargins(20, 14, 20, 12)
         outer.setSpacing(12)
         mark_row = QHBoxLayout()
-        mark = QLabel("CS")
-        mark.setObjectName("BrandMark")
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark = brand_mark()
         brand_box = QVBoxLayout()
         brand = QLabel("CLOUD STORAGE")
         brand.setObjectName("Brand")
@@ -280,6 +279,22 @@ class ClientWindow(QMainWindow):
         self.home_page.profile_selected.connect(self.open_saved_profile)
         self.home_page.website_requested.connect(self.open_signup_website)
         self.home_page.identity_requested.connect(self.login_identity)
+        self.settings_home = LinkPage('Настройки', 'Аккаунт, выбранный сервер и приложение.', [
+            ('Аккаунт и безопасность', 'Email, пароль, защита входа и устройства.', self.open_identity_account),
+            ('Показывать в Проводнике', 'Подключить выбранный сервер как диск Windows.', self.open_drive_setup),
+            ('Выбрать сервер', 'Ваши доступные серверы в едином аккаунте.', self.login_identity),
+            ('Перенести прежний аккаунт', 'Открыть старые файлы после подтверждения прежнего пароля.', lambda:self.login_identity(migrate=True)),
+            ('Дополнительно', 'Сохранённые подключения, прежний вход и обновления.', self.open_advanced_settings),
+        ])
+        self.stack.addWidget(self.settings_home)
+        self.drive_page=ScrollPage()
+        drive_layout=QVBoxLayout(self.drive_page.content)
+        drive_layout.setContentsMargins(24,18,24,24)
+        drive_layout.addWidget(text('Показывать в Проводнике','hero'))
+        drive_layout.addWidget(self.drive_card)
+        drive_layout.addWidget(ActionButton('Назад к настройкам',lambda:self._show_page(self.settings_home)))
+        drive_layout.addStretch()
+        self.stack.addWidget(self.drive_page)
         self.home_page.account_requested.connect(lambda: self._show_page(self.account_page))
         self.home_page.files_requested.connect(lambda: self._show_page(self.files_page) if self.token else self._show_page(self.connection_page))
         self.home_page.drive_requested.connect(self.open_drive_setup)
@@ -294,7 +309,7 @@ class ClientWindow(QMainWindow):
         state_layout.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.sidebar_state = QLabel("НЕ ПОДКЛЮЧЕНО")
         self.sidebar_state.setStyleSheet("font-weight: 700; font-size: 11px; color: #949ca8;")
-        self.sidebar_server = QLabel("Укажите сервер и войдите")
+        self.sidebar_server = QLabel("Войдите, чтобы открыть файлы")
         self.sidebar_server.setWordWrap(True)
         self.sidebar_server.setTextFormat(Qt.TextFormat.PlainText)
         self.sidebar_server.setProperty("muted", True)
@@ -302,7 +317,18 @@ class ClientWindow(QMainWindow):
         state_layout.addWidget(self.sidebar_server)
         mark_row.addLayout(state_layout)
         outer.addWidget(self.stack, 1)
-        outer.addWidget(self.navigation, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.navigation.hide()
+        nav=QHBoxLayout()
+        self.primary_navigation={}
+        for title,target in [('Файлы',self.files_page),('Передачи',self.transfers_page),('Настройки',self.settings_home)]:
+            button=ActionButton(title,lambda checked=False,page=target:self._show_page(self.home_page if page is self.files_page and not self.token else page))
+            button.setCheckable(True)
+            button.setStyleSheet('QPushButton:checked { color: #bdf46a; background: #263322; border-color: #bdf46a; }')
+            self.primary_navigation[target]=button
+            nav.addWidget(button)
+        outer.addLayout(nav)
+        self.server_select_button=ActionButton('Выбрать сервер',self.login_identity)
+        mark_row.addWidget(self.server_select_button)
 
     def _make_connection_page(self) -> QWidget:
         page = QWidget()
@@ -769,6 +795,7 @@ class ClientWindow(QMainWindow):
         layout.addWidget(card)
 
         drive_card = QFrame()
+        self.drive_card = drive_card
         drive_card.setProperty("card", True)
         drive_layout = QVBoxLayout(drive_card)
         drive_title = QLabel("Диск в Проводнике Windows")
@@ -1133,9 +1160,9 @@ class ClientWindow(QMainWindow):
         )
 
     def refresh_public_catalog(self):
-        self.home_page.status.setText('Проверяем доступные серверы…')
+        self.home_page.catalog_status.setText('Проверяем доступные серверы…')
         self._start_task(fetch_public_servers, self.home_page.set_servers,
-            lambda message: self.home_page.status.setText('Каталог недоступен: ' + message + '. Сохранённые аккаунты доступны слева.'))
+            lambda message: self.home_page.catalog_status.setText('Каталог недоступен: ' + message + '. Сохранённые аккаунты доступны слева.'))
 
     def open_saved_profile(self, profile_id):
         self._activate_profile(self.store.set_active(profile_id))
@@ -1145,22 +1172,30 @@ class ClientWindow(QMainWindow):
         from cloud_storage.client.identity import IDENTITY_ORIGIN
         QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/'))
 
-    def login_identity(self):
+    def login_identity(self, migrate=False):
+        if getattr(self,'_identity_busy',False):return
+        self._show_page(self.home_page)
+        self._set_identity_busy(True)
         from cloud_storage.client.identity import IdentityClient
         authority = IdentityClient(self.store.data_directory)
         self.home_page.status.setText('Подтвердите вход в браузере…')
         def finish(rows):
+            self._set_identity_busy(False)
             if not rows:
                 self.home_page.status.setText('У аккаунта пока нет серверов. Примите приглашение на сайте или привяжите свой сервер.')
                 return
             labels = [row['name'] + (' · в сети' if row['online'] else ' · нет ответа') for row in rows]
-            selected, ok = QInputDialog.getItem(self, 'Мои серверы', 'Выберите сервер', labels, 0, False)
+            selected, ok = (labels[0],True) if len(rows)==1 else QInputDialog.getItem(self, 'Мои серверы', 'Выберите сервер', labels, 0, False)
             if not ok:
                 return
             row = rows[labels.index(selected)]
+            if not row.get('online'):
+                self._identity_login_failed('Сервер сейчас выключен или не отвечает. Повторите позже.')
+                return
             legacy = None
             known_identity = next((p for p in self.store.list_profiles() if p.server_id == row['id'] and (DeviceTokenVault(self.store.data_directory, p.profile_id).load() or '').startswith('csi_')), None)
-            if known_identity is None and QMessageBox.question(self, 'Существующие файлы',
+            old_profile = next((p for p in self.store.list_profiles() if p.username and p.server_url.rstrip('/')==row['url'].rstrip('/') and not (DeviceTokenVault(self.store.data_directory,p.profile_id).load() or '').startswith('csi_')),None)
+            if known_identity is None and (migrate or old_profile is not None) and QMessageBox.question(self, 'Существующие файлы',
                 'На этом сервере уже есть ваш старый аккаунт? Свяжите его сейчас, чтобы сохранить доступ к прежним файлам.\n\nНажмите «Нет», только если хотите новое отдельное пространство.',
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.Yes) == QMessageBox.StandardButton.Yes:
@@ -1195,7 +1230,12 @@ class ClientWindow(QMainWindow):
                 profile.server_name = row['name']
                 self.store.save(profile)
             self._activate_profile(self.store.set_active(profile.profile_id))
-            self._start_task(connect, self._pairing_complete, lambda error: self.home_page.status.setText(error))
+            self._show_page(self.home_page)
+            self._set_identity_busy(True)
+            def connected(result):
+                self._set_identity_busy(False)
+                self._pairing_complete(result)
+            self._start_task(connect, connected, self._identity_login_failed)
         def login():
             if authority.vault.load():
                 try:
@@ -1203,11 +1243,28 @@ class ClientWindow(QMainWindow):
                 except (ValueError, OSError):
                     pass
             return authority.login()
-        self._start_task(login, finish, lambda error: self.home_page.status.setText(error))
+        self._start_task(login, finish, self._identity_login_failed)
+
+    def _set_identity_busy(self,busy):
+        self._identity_busy=busy
+        self.home_page.identity_button.setEnabled(not busy)
+        self.home_page.identity_button.setText('Подтвердите вход в браузере…' if busy else 'Войти')
+        self.server_select_button.setEnabled(not busy)
+
+    def _identity_login_failed(self,message):
+        self._set_identity_busy(False)
+        self.home_page.status.setText(message)
+        self.statusBar().showMessage(message,15000)
 
     def open_drive_setup(self):
-        self._show_page(self.account_page)
+        self._show_page(self.drive_page)
         self.account_status.setText('Войдите, затем включите «Диск в Проводнике» и выберите букву ниже. Подключение использует ваш аккаунт.')
+
+    def open_advanced_settings(self):
+        menu=QMenu(self)
+        for label,target in [('Прежний вход',self.connection_page),('Сохранённые подключения',self.home_page),('Обновления',self.update_page),('Помощь',self.help_page)]:
+            menu.addAction(label,lambda checked=False,page=target:self._show_page(page))
+        menu.exec(self.mapToGlobal(self.rect().center()))
 
     def show_owner_guide(self):
         QMessageBox.information(self, 'Запустить свой сервер',
@@ -2063,7 +2120,7 @@ class ClientWindow(QMainWindow):
                 self.connection_detail.setText(detail)
             self.sidebar_state.setText("НЕ ПОДКЛЮЧЕНО")
             self.sidebar_state.setStyleSheet("font-weight: 700; font-size: 11px; color: #949ca8;")
-            self.sidebar_server.setText("Укажите сервер и войдите")
+            self.sidebar_server.setText("Войдите, чтобы открыть файлы")
             self.nav_actions[1].setEnabled(False)
 
     def forget_connection(self) -> None:
@@ -3249,7 +3306,10 @@ class ClientWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         for index, action in enumerate(self.nav_actions):
             action.setChecked(self.stack.widget(index) is page)
-        self.navigation.set_current_section(self.nav_actions[self.stack.currentIndex()].text())
+        if self.stack.currentIndex() < len(self.nav_actions):
+            self.navigation.set_current_section(self.nav_actions[self.stack.currentIndex()].text())
+        for target,button in getattr(self,'primary_navigation',{}).items():
+            button.setChecked(target is page)
         if page is self.offline_page:
             self.refresh_offline_index()
         elif page is self.account_page:

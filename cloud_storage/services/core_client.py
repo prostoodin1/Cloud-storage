@@ -341,6 +341,9 @@ class CoreClient:
     def storage_readiness(self) -> dict[str, Any]:
         return self._manager_request("/v1/admin/storage-readiness")
 
+    def identity_status(self) -> dict[str, Any]:
+        return self._manager_request('/v1/admin/identity')
+
     def list_storage_roots(self) -> list[dict[str, Any]]:
         return self._manager_request("/v1/admin/storage-roots")
 

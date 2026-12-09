@@ -98,8 +98,8 @@ def test_main_window_smoke(tmp_path) -> None:
     window.refresh_disks()
     app.processEvents()
 
-    assert window.stack.count() == 9
-    assert window.network_share_page in window._primary_navigation
+    assert [button.text() for button in window._primary_navigation.values()] == ['Обзор','Хранилище','Участники','Настройки']
+    assert window.network_share_page not in window._primary_navigation
     assert window.connection_page.panel is not None
     assert window.settings_page.connection_panel is not None
     assert window.transfers_page.direction == "all"
@@ -135,7 +135,7 @@ def test_startup_opens_dashboard_even_when_server_does_not_answer(tmp_path, monk
         assert QThreadPool.globalInstance().waitForDone(5000)
         app.processEvents()
         assert window.screens.currentWidget() is window.workspace
-        assert window.stack.currentWidget() is window.dashboard_page
+        assert window.stack.currentWidget() is window.overview_page
         assert "пока недоступно" in window.statusBar().currentMessage()
         assert window.disks[0].label == "Test disk"
 
@@ -144,8 +144,7 @@ def test_startup_opens_dashboard_even_when_server_does_not_answer(tmp_path, monk
         assert window.screens.currentWidget() is window.workspace
         assert window.stack.currentWidget() is window.disks_page
         assert "Диски" in window.quick_navigation.accessibleDescription()
-        assert window._primary_navigation[window.disks_page].isChecked()
-        window._primary_navigation[window.network_share_page].click()
+        window.navigation_menu.actions()[8].trigger()
         assert window.stack.currentWidget() is window.network_share_page
         share_page = window.network_share_page
         share_page.host.setText("192.0.2.10")

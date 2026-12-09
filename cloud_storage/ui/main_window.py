@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QMenu,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -81,6 +82,7 @@ from cloud_storage.ui.pages import DashboardPage, DisksPage, SettingsPage
 from cloud_storage.ui.transfer_page import TransfersPage
 from cloud_storage.ui.update_page import UpdatePage
 from cloud_storage.ui.widgets import apply_context_tooltips
+from cloud_storage.ui.experience import LivingSurface, ActionButton, ServerOverview, StorageHome, LinkPage, brand_mark
 
 
 class _CoreHealthSignals(QObject):
@@ -101,6 +103,7 @@ class _CoreHealthTask(QRunnable):
             health = self.client.try_health(timeout=0.4)
             if health:
                 transfers = self.client.transfers(limit=100)
+                health['identity']=self.client.identity_status()
         except Exception:  # Background health polling must never terminate the UI.
             pass
         finally:
@@ -299,7 +302,7 @@ class MainWindow(QMainWindow):
         self._reset_refresh_timer()
 
     def _build_ui(self) -> None:
-        root = QWidget()
+        root = LivingSurface()
         root.setObjectName("AppRoot")
         self.workspace = root
         self.screens = QStackedWidget()
@@ -308,7 +311,7 @@ class MainWindow(QMainWindow):
         self.screens.addWidget(root)
         self.setCentralWidget(self.screens)
         root.setStyleSheet("""
-            QWidget#AppRoot { background: #0b0e12; }
+            QWidget#AppRoot { background: transparent; }
             QFrame[card="true"] { background: #151a21; border: 1px solid #303943;
                 border-radius: 14px; }
             QLabel#BrandMark { color: #2d2415; background: #f2cf8b; border-radius: 10px; }
@@ -317,9 +320,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(20, 14, 20, 12)
         layout.setSpacing(12)
         brand = QHBoxLayout()
-        mark = QLabel("CS")
-        mark.setObjectName("BrandMark")
-        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark = brand_mark()
         name_box = QVBoxLayout()
         name = QLabel("CLOUD STORAGE")
         name.setObjectName("Brand")
@@ -359,11 +360,31 @@ class MainWindow(QMainWindow):
         self.update_page.status_changed.connect(self.statusBar().showMessage)
         self.help_page = HelpPage(self.knowledge, "server")
         self.help_page.open_logs_requested.connect(self.open_logs_directory)
+        self.overview_page = ServerOverview()
+        self.storage_home = StorageHome()
+        self.overview_page.setup_requested.connect(self.open_identity_setup)
+        self.overview_page.invite_requested.connect(self.open_identity_members)
+        self.overview_page.files_requested.connect(self.open_identity_files)
+        self.overview_page.storage_requested.connect(lambda: self._show_page(self.storage_home))
+        self.overview_page.transfers_requested.connect(lambda: self._show_page(self.transfers_page))
+        self.storage_home.setup_requested.connect(self.open_identity_setup)
+        self.storage_home.advanced_requested.connect(lambda: self._show_page(self.disks_page))
+        self.members_home = LinkPage('Участники', 'Доступ к серверу выдаётся приглашением. Логин и пароль человек задаёт сам.', [
+            ('Пригласить и управлять доступом', 'В кабинете: участники, ссылки приглашений, объём и права.', self.open_identity_members),
+            ('Подключить аккаунт владельца', 'Привяжите этот компьютер к единому аккаунту.', self.open_identity_setup),
+        ])
+        self.settings_home = LinkPage('Настройки', 'Аккаунт, обслуживание и дополнительные возможности.', [
+            ('Аккаунт и безопасность', 'Почта, защита входа и список устройств.', self.open_identity_account),
+            ('Обновления', 'Проверить и установить новую версию.', lambda: self._show_page(self.update_page)),
+            ('Дополнительно', 'Автозапуск, резервные копии, прежние подключения и диагностика.', self.open_advanced_settings),
+        ])
+        for page in (self.overview_page,self.storage_home,self.members_home,self.settings_home):
+            self.stack.addWidget(page)
         self.quick_navigation = NavigationCapsule()
         self.quick_navigation.setText("Ещё  ▴")
         self.navigation_menu = self.quick_navigation.navigation_menu
         for label, page in (
-            ("Главная", self.dashboard_page),
+            ("Обзор", self.overview_page),
             ("Подключение", self.connection_page),
             ("Диски", self.disks_page),
             ("Передачи", self.transfers_page),
@@ -384,21 +405,18 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, 1)
         navigation = QHBoxLayout()
         navigation.addStretch()
-        for page in (
-            self.dashboard_page, self.connection_page, self.disks_page,
-            self.network_share_page, self.transfers_page,
-        ):
-            button = QPushButton(page.property("navigationTitle"))
+        for title, page in (('Обзор',self.overview_page),('Хранилище',self.storage_home),('Участники',self.members_home),('Настройки',self.settings_home)):
+            page.setProperty('navigationTitle',title)
+            button = ActionButton(title)
             button.setCheckable(True)
             button.setMinimumHeight(44)
             button.setStyleSheet(
-                "QPushButton:checked { color: #f2cf8b; background: #29323e;"
-                " border-color: #b89655; }"
+                "QPushButton:checked { color: #bdf46a; background: #263322; border-color: #bdf46a; }"
             )
             button.clicked.connect(lambda _checked=False, target=page: self._show_page(target))
             self._primary_navigation[page] = button
             navigation.addWidget(button)
-        navigation.addWidget(self.quick_navigation)
+        self.quick_navigation.hide()
         navigation.addStretch()
         layout.addLayout(navigation)
 
@@ -566,6 +584,8 @@ class MainWindow(QMainWindow):
             return False
 
     def _show_page(self, page: QWidget) -> None:
+        if page is self.dashboard_page:
+            page = self.overview_page
         changed = (
             self.screens.currentWidget() is not self.workspace
             or self.stack.currentWidget() is not page
@@ -622,6 +642,28 @@ class MainWindow(QMainWindow):
             return
         IdentitySetupDialog(self.core_client, self).exec()
         self.refresh_core()
+
+    def open_identity_account(self):
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/#view=account'))
+
+    def open_identity_files(self):
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/'))
+
+    def open_identity_members(self):
+        if not getattr(self, 'core_identity', {}).get('enabled'):
+            self.open_identity_setup()
+            return
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+        from urllib.parse import urlencode
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/#' + urlencode({'view':'members','server':self.core_identity['server_id']})))
+
+    def open_advanced_settings(self):
+        menu = QMenu(self)
+        for label,page in [('Обслуживание и резервные копии',self.settings_page),('Прежние подключения',self.connection_page),('Системный сетевой диск',self.network_share_page),('Диагностика и система',self.control_page),('Помощь',self.help_page)]:
+            menu.addAction(label,lambda checked=False,target=page:self._show_page(target))
+        menu.exec(self.mapToGlobal(self.rect().center()))
 
     def open_new_devices(self):
         if not self.core_health:
@@ -775,6 +817,8 @@ class MainWindow(QMainWindow):
             self.store.save(self.settings)
 
     def _refresh_pages(self) -> None:
+        self.overview_page.update_state(self.settings.server_name,self.core_health,self.core_storage_readiness,getattr(self,'core_identity',{}))
+        self.storage_home.update_state(self.core_storage_readiness)
         self.dashboard_page.start_panel.set_state(self.core_users, bool(self.core_health), self.core_network, self.core_devices)
         events = self.audit.recent()
         if self._pairing_user_id and not any(
@@ -865,7 +909,8 @@ class MainWindow(QMainWindow):
         )
         disk_label = f"Диски · {unconfigured}" if unconfigured else "Диски"
         self._nav_actions[2].setText(disk_label)
-        self._primary_navigation[self.disks_page].setText(disk_label)
+        if self.disks_page in self._primary_navigation:
+            self._primary_navigation[self.disks_page].setText(disk_label)
     def _refresh_transfer_widgets(self) -> None:
         online = self.core_health is not None
         self.dashboard_page.set_active_transfers(self.core_transfers, online=online)
@@ -881,7 +926,8 @@ class MainWindow(QMainWindow):
         if transfer_button_index >= 0:
             label = f"Передачи · {active_transfer_count}" if active_transfer_count else "Передачи"
             self._nav_actions[transfer_button_index].setText(label)
-            self._primary_navigation[self.transfers_page].setText(label)
+            if self.transfers_page in self._primary_navigation:
+                self._primary_navigation[self.transfers_page].setText(label)
 
     def _refresh_core_state(self) -> None:
         self.core_health = self.core_client.try_health()
@@ -893,6 +939,7 @@ class MainWindow(QMainWindow):
         self.core_audit = []
         self.core_storage_roots = []
         self.core_storage_readiness = {}
+        self.core_identity = {}
         self.core_maintenance_jobs = []
         self.core_backup_jobs = []
         self.core_restore_jobs = []
@@ -937,6 +984,7 @@ class MainWindow(QMainWindow):
             ("core_transfers", lambda: client.transfers(limit=100)),
             ("core_server_mode", client.server_mode),
             ("core_storage_readiness", client.storage_readiness),
+            ("core_identity", client.identity_status),
         )
         unavailable = []
         for field, read in reads:
@@ -993,6 +1041,11 @@ class MainWindow(QMainWindow):
         if was_online == now_online:
             if now_online:
                 self.core_health = health
+                if isinstance(health.get('identity'),dict):
+                    self.core_identity=health['identity']
+                    self.core_storage_readiness=self.core_identity.get('storage',self.core_storage_readiness)
+                    self.overview_page.update_state(self.settings.server_name,health,self.core_storage_readiness,self.core_identity)
+                    self.storage_home.update_state(self.core_storage_readiness)
                 if isinstance(transfers, dict) and transfers != self.core_transfers:
                     self.core_transfers = transfers
                     self._refresh_transfer_widgets()

@@ -12,12 +12,15 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
+    QWidget,
 )
 
 from cloud_storage.client.identity import IDENTITY_ORIGIN, IdentityClient
 from cloud_storage.client.settings import default_client_data_directory
 from cloud_storage.ui.onboarding import AsyncDialog, note
+from cloud_storage.ui.experience import ActionButton, text
 
 
 class IdentitySetupDialog(AsyncDialog):
@@ -29,43 +32,54 @@ class IdentitySetupDialog(AsyncDialog):
         self.authority = IdentityClient(default_client_data_directory())
         self.owner = None
         layout = QVBoxLayout(self)
-        layout.addWidget(
-            note(
-                "1. Войдите в единый аккаунт.\n2. Назовите сервер и выберите папку.\n3. Подтвердите привязку."
-            )
-        )
-        login = QPushButton("Войти через браузер")
+        self.steps=QStackedWidget()
+        layout.addWidget(self.steps)
+        pages=[]
+        for heading,description in [('Войдите в аккаунт','Он будет владельцем этого сервера.'),('Выберите папку','Здесь будут храниться файлы. Существующие файлы не перемещаются.'),('Назовите сервер','Это имя увидят люди, которым вы дадите доступ.')]:
+            page=QWidget();body=QVBoxLayout(page);body.setSpacing(18)
+            body.addWidget(text(heading,'hero'));body.addWidget(note(description))
+            self.steps.addWidget(page);pages.append(body)
+        login = ActionButton("Войти",primary=True)
         login.clicked.connect(self.login)
-        layout.addWidget(login)
+        pages[0].addWidget(login)
         security = QPushButton("Настроить двухфакторную защиту на сайте")
         security.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + "/account/"))
         )
-        layout.addWidget(security)
+        pages[0].addWidget(security)
+        pages[0].addStretch()
         self.name = QLineEdit(client.config.server_name)
         self.folder = QLineEdit()
         self.folder.setReadOnly(True)
         pick = QPushButton("Выбрать папку хранения")
         pick.clicked.connect(self.pick_folder)
-        layout.addWidget(pick)
+        pages[1].addWidget(self.folder)
+        pages[1].addWidget(pick)
+        def next_step():
+            if not self.folder.text():self.error.setText('Сначала выберите папку для файлов.');return
+            self.error.clear();self.steps.setCurrentIndex(2)
+        pages[1].addWidget(ActionButton('Продолжить',next_step,True))
+        pages[1].addWidget(ActionButton('Назад',lambda:self.steps.setCurrentIndex(0)))
+        pages[1].addStretch()
         self.quota = QSpinBox()
         self.quota.setRange(1, 10240)
         self.quota.setValue(10)
         self.quota.setSuffix(" ГиБ")
         form = QFormLayout()
         form.addRow("Название сервера", self.name)
-        form.addRow("Папка", self.folder)
         form.addRow("Лимит владельца", self.quota)
-        layout.addLayout(form)
-        layout.addWidget(
+        pages[2].addLayout(form)
+        pages[2].addWidget(
             note(
-                "Защита свободного места диска сохраняется. Квота не резервирует физическое место.\nЗакрытый тест: подключение Cloudflare для этого сервера должно быть подготовлено организатором."
+                "Лимит не резервирует место на диске. Защита свободного места сохраняется.\nЭтот выпуск использует подготовленное организатором интернет-подключение. Если вы устанавливаете новый сервер, сначала согласуйте подключение с организатором."
             )
         )
-        self.finish = QPushButton("Проверить и привязать сервер")
+        self.finish = ActionButton("Подключить сервер",primary=True)
         self.finish.setEnabled(False)
         self.finish.clicked.connect(self.bind)
-        layout.addWidget(self.finish)
+        pages[2].addWidget(self.finish)
+        pages[2].addWidget(ActionButton('Назад',lambda:self.steps.setCurrentIndex(1)))
+        pages[2].addStretch()
         layout.addWidget(self.error)
         layout.addWidget(self.progress)
         def loaded_roots(rows):
@@ -91,6 +105,7 @@ class IdentitySetupDialog(AsyncDialog):
         def done(owner):
             self.owner = owner
             self.finish.setEnabled(bool(owner["mfa"]))
+            if owner['mfa']:self.steps.setCurrentIndex(1)
             self.error.setText(
                 "Вы вошли: "
                 + owner["email"]

@@ -1,6 +1,6 @@
 {
   "name": "cloud-storage-mobile",
-  "version": "0.9.22",
+  "version": "0.9.23",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -26,6 +26,7 @@
     "expo-document-picker": "~57.0.1",
     "expo-file-system": "~57.0.4",
     "expo-image-picker": "~57.0.10",
+    "expo-linear-gradient": "~57.0.2",
     "expo-local-authentication": "~57.0.2",
     "expo-media-library": "~57.0.4",
     "expo-network": "~57.0.1",
@@ -37,7 +38,8 @@
     "expo-system-ui": "~57.0.2",
     "expo-task-manager": "~57.0.10",
     "react": "19.2.3",
-    "react-native": "0.86.2"
+    "react-native": "0.86.2",
+    "react-native-svg": "15.15.4"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",

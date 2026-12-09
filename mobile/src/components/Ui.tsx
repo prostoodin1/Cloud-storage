@@ -1,6 +1,11 @@
 import type { PropsWithChildren, ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import Svg, { Path } from 'react-native-svg';
+import { AmbientBackground } from './AmbientBackground';
 import {
   ActivityIndicator,
+  AccessibilityInfo,
+  Animated,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -19,6 +24,7 @@ export function Screen({
 }: PropsWithChildren<{ scroll?: boolean }>) {
   return (
     <SafeAreaView style={styles.safe}>
+      <AmbientBackground />
       {scroll ? (
         <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
           {children}
@@ -33,9 +39,7 @@ export function Screen({
 export function Brand() {
   return (
     <View style={styles.brandRow}>
-      <View style={styles.brandMark}>
-        <Text style={styles.brandMarkText}>CS</Text>
-      </View>
+      <Svg width={48} height={48} viewBox="0 0 168 168" accessible={false}><Path fill="#EEF2F7" fillRule="evenodd" d="M16 91V72L40 48H66L84 30H112L138 56V70L152 84V112L130 134H38L16 112ZM36 83V104L46 114H122L132 104V93H118V65L103 50H92L75 68H48Z"/><Path fill="#BDF46A" d="M84 30H112L138 56V70H118V65L103 50H64Z"/></Svg>
       <View>
         <Text style={styles.brand}>CLOUD STORAGE</Text>
         <Text style={styles.brandSubtitle}>личное облако</Text>
@@ -65,7 +69,7 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
         {...props}
         autoCapitalize={props.autoCapitalize ?? 'none'}
         placeholderTextColor={colors.muted}
-        selectionColor={colors.red}
+        selectionColor="#bdf46a66"
         style={[styles.input, props.multiline && styles.multiline, props.style]}
       />
     </View>
@@ -89,11 +93,23 @@ export function Button({
   busy?: boolean;
   icon?: ReactNode;
 }) {
+  const scale=useRef(new Animated.Value(1)).current;
+  const [reduced,setReduced]=useState(true);
+  useEffect(()=>{
+    let active=true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value=>{if(active)setReduced(value);});
+    const subscription=AccessibilityInfo.addEventListener('reduceMotionChanged',setReduced);
+    return ()=>{active=false;subscription.remove();};
+  },[]);
+  const animate=(value:number)=>{if(reduced){scale.setValue(1);return;}Animated.timing(scale,{toValue:value,duration:140,useNativeDriver:true,isInteraction:false}).start();};
   return (
+    <Animated.View style={{transform:[{scale}]}}>
     <Pressable
       accessibilityRole="button"
       disabled={disabled || busy}
       onPress={onPress}
+      onPressIn={()=>animate(.985)}
+      onPressOut={()=>animate(1)}
       style={({ pressed }) => [
         styles.button,
         secondary && styles.secondaryButton,
@@ -102,9 +118,10 @@ export function Button({
         pressed && styles.pressed,
       ]}
     >
-      {busy ? <ActivityIndicator color={colors.white} /> : icon}
-      <Text style={styles.buttonText}>{title}</Text>
+      {busy ? <ActivityIndicator color={!secondary&&!danger?colors.background:colors.white} /> : icon}
+      <Text style={[styles.buttonText,!secondary&&!danger&&{color:colors.background}]}>{title}</Text>
     </Pressable>
+    </Animated.View>
   );
 }
 
@@ -131,14 +148,14 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     paddingBottom: 96,
     gap: spacing.md,
-    backgroundColor: colors.background,
+    backgroundColor: 'transparent',
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   brandMark: {
     width: 48,
     height: 48,
     borderRadius: 13,
-    backgroundColor: colors.red,
+    backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -173,7 +190,7 @@ const styles = StyleSheet.create({
     minHeight: 49,
     borderRadius: radius.sm,
     paddingHorizontal: spacing.md,
-    backgroundColor: colors.red,
+    backgroundColor: colors.accent,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

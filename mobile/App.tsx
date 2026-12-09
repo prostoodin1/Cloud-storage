@@ -789,6 +789,7 @@ function MainApp() {
   if (stage === 'servers') {
     if (!legacyIdentity) return <IdentityScreen onConnected={connected} onLegacy={()=>setLegacyIdentity(true)}/>;
     return <><StatusBar style="light" /><ServersScreen onSelected={selectServer}
+      onIdentity={()=>setLegacyIdentity(false)}
       onBack={connection ? () => setStage('boot') : undefined} /></>;
   }
 

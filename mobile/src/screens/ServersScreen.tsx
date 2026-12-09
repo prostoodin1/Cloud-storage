@@ -7,9 +7,10 @@ import {
 } from '../network';
 import { colors } from '../theme';
 
-export function ServersScreen({ onSelected, onBack }: {
+export function ServersScreen({ onSelected, onBack, onIdentity }: {
   onSelected: (server: DirectoryServer, signup: string) => Promise<void>;
   onBack?: () => void;
+  onIdentity?: () => void;
 }) {
   const generation = useRef(0);
   const [code, setCode] = useState('');
@@ -53,6 +54,7 @@ export function ServersScreen({ onSelected, onBack }: {
   return (
     <Screen>
       <Brand />
+      {onIdentity ? <Button title="Вернуться к единому аккаунту" secondary onPress={onIdentity} /> : null}
       <Title subtitle="Сначала выберите сервер, затем войдите или создайте аккаунт по приглашению владельца.">
         {networkName ? `Серверы · ${networkName}` : 'Добро пожаловать'}
       </Title>

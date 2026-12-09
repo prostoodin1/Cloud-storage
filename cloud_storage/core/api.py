@@ -2745,7 +2745,9 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
 
     @app.get('/v1/admin/identity', dependencies=[Depends(require_manager)])
     def identity_configuration():
-        return {'enabled': identity_bridge.enabled, 'server_id': identity_bridge.server}
+        return {'enabled': identity_bridge.enabled, 'server_id': identity_bridge.server,
+                'storage':runtime.storage.storage_readiness(),
+                'connection':{'configured':bool(runtime.config.cloudflare_public_url or runtime.config.remote_public_url)}}
 
     @app.get('/v1/identity/public-key')
     def enrollment_public_key():

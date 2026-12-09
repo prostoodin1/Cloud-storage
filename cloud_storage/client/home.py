@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from cloud_storage.ui.experience import ActionButton
 
 
 class Aurora(QWidget):
@@ -36,10 +37,6 @@ class HomePage(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.background = Aurora(self)
-        blur = QGraphicsBlurEffect(self.background)
-        blur.setBlurRadius(48)
-        self.background.setGraphicsEffect(blur)
         self.rows = []
         self.profile_rows = []
         outer = QVBoxLayout(self)
@@ -54,7 +51,8 @@ class HomePage(QWidget):
         subtitle = QLabel('Один аккаунт Cloud Storage. Войдите, чтобы открыть свои серверы и файлы.')
         subtitle.setWordWrap(True)
         outer.addWidget(subtitle)
-        identity = QPushButton('Войти в Cloud Storage через браузер')
+        identity = ActionButton('Войти',primary=True)
+        self.identity_button = identity
         identity.setProperty('primary', True)
         identity.clicked.connect(self.identity_requested)
         outer.addWidget(identity)
@@ -98,9 +96,12 @@ class HomePage(QWidget):
         refresh = QPushButton('Обновить список')
         refresh.clicked.connect(self.refresh_requested)
         right.addWidget(refresh)
-        self.status = QLabel('Загружаем реальные серверы…')
+        self.status = QLabel('Вход выполняется в браузере. Пароль остаётся на сайте.')
         self.status.setWordWrap(True)
-        right.addWidget(self.status)
+        outer.addWidget(self.status)
+        self.catalog_status=QLabel('Проверяем прежние подключения…')
+        self.catalog_status.setWordWrap(True)
+        right.addWidget(self.catalog_status)
         columns.addLayout(left, 1)
         columns.addLayout(right, 1)
         panel.setVisible(False)
@@ -111,8 +112,6 @@ class HomePage(QWidget):
         outer.addStretch()
 
     def resizeEvent(self, event):
-        self.background.setGeometry(self.rect())
-        self.background.lower()
         super().resizeEvent(event)
 
     def set_servers(self, rows):
@@ -122,7 +121,7 @@ class HomePage(QWidget):
             self.servers.addItem(row['name'] + '\n' + (f"{row.get('quota_gib', 100)} ГБ на новый аккаунт · в сети" if row['online'] else 'Сервер недоступен'))
         if rows:
             self.servers.setCurrentRow(0)
-        self.status.setText(('Хранилище сервера пока не готово к записи. Вход доступен; владельцу нужно настроить диски.' if any(row.get('storage_ready') is False for row in rows) else 'Выберите сервер. Один аккаунт работает на сайте, в приложении и в Проводнике.') if rows else 'Серверов пока нет. Обновите список или откройте приглашение.')
+        self.catalog_status.setText(('Хранилище сервера пока не готово к записи. Вход доступен; владельцу нужно настроить диски.' if any(row.get('storage_ready') is False for row in rows) else 'Выберите сервер для прежнего входа.') if rows else 'Серверов пока нет. Обновите список или откройте приглашение.')
 
     def set_profiles(self, profiles):
         profiles = [item for item in profiles if item.username or item.device_id]

@@ -410,6 +410,7 @@ class MainWindow(QMainWindow):
         self.dashboard_page.start_panel.accounts_requested.connect(self.open_accounts_page)
         self.dashboard_page.start_panel.devices_requested.connect(self.open_new_devices)
         self.dashboard_page.start_panel.portal_requested.connect(self.open_portal_settings)
+        self.dashboard_page.start_panel.identity_requested.connect(self.open_identity_setup)
         self.dashboard_page.remind_later_requested.connect(self.hide_setup_reminder)
         self.dashboard_page.traffic_period_changed.connect(self._set_traffic_period)
         self.dashboard_page.connection_check_requested.connect(self._show_connection_check)
@@ -613,6 +614,14 @@ class MainWindow(QMainWindow):
             PortalSettingsDialog(self.core_client, origin, self).exec()
         except Exception as error:
             QMessageBox.warning(self, 'Сайт недоступен', str(error))
+
+    def open_identity_setup(self):
+        from cloud_storage.ui.identity_setup import IdentitySetupDialog
+        if not self.core_health:
+            QMessageBox.warning(self, 'Сервер недоступен', 'Сначала запустите службу сервера.')
+            return
+        IdentitySetupDialog(self.core_client, self).exec()
+        self.refresh_core()
 
     def open_new_devices(self):
         if not self.core_health:

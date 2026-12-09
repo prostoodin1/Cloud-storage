@@ -279,6 +279,7 @@ class ClientWindow(QMainWindow):
         self.home_page.server_selected.connect(self.select_catalog_server)
         self.home_page.profile_selected.connect(self.open_saved_profile)
         self.home_page.website_requested.connect(self.open_signup_website)
+        self.home_page.identity_requested.connect(self.login_identity)
         self.home_page.account_requested.connect(lambda: self._show_page(self.account_page))
         self.home_page.files_requested.connect(lambda: self._show_page(self.files_page) if self.token else self._show_page(self.connection_page))
         self.home_page.drive_requested.connect(self.open_drive_setup)
@@ -1136,9 +1137,65 @@ class ClientWindow(QMainWindow):
         self._show_page(self.files_page if self.token else self.connection_page)
 
     def open_signup_website(self):
-        row = self.home_page.servers.currentRow()
-        origin = self.home_page.rows[row]['url'] if row >= 0 else CLOUD_ORIGIN
-        QDesktopServices.openUrl(QUrl(origin + '/#register'))
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/'))
+
+    def login_identity(self):
+        from cloud_storage.client.identity import IdentityClient
+        authority = IdentityClient(self.store.data_directory)
+        self.home_page.status.setText('Подтвердите вход в браузере…')
+        def finish(rows):
+            if not rows:
+                self.home_page.status.setText('У аккаунта пока нет серверов. Примите приглашение на сайте или привяжите свой сервер.')
+                return
+            labels = [row['name'] + (' · в сети' if row['online'] else ' · нет ответа') for row in rows]
+            selected, ok = QInputDialog.getItem(self, 'Мои серверы', 'Выберите сервер', labels, 0, False)
+            if not ok:
+                return
+            row = rows[labels.index(selected)]
+            legacy = None
+            known_identity = next((p for p in self.store.list_profiles() if p.server_id == row['id'] and (DeviceTokenVault(self.store.data_directory, p.profile_id).load() or '').startswith('csi_')), None)
+            if known_identity is None and QMessageBox.question(self, 'Существующие файлы',
+                'На этом сервере уже есть ваш старый аккаунт? Свяжите его сейчас, чтобы сохранить доступ к прежним файлам.\n\nНажмите «Нет», только если хотите новое отдельное пространство.',
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes) == QMessageBox.StandardButton.Yes:
+                username, ok = QInputDialog.getText(self, 'Старый аккаунт сервера', 'Логин старого аккаунта:')
+                if not ok:
+                    return
+                password, ok = QInputDialog.getText(self, 'Подтверждение старого аккаунта', 'Старый пароль этого сервера:', QLineEdit.EchoMode.Password)
+                if not ok:
+                    return
+                legacy = {'username': username, 'password': password}
+            def connect():
+                grant = authority.ticket(row['id'])
+                ticket = 'csi_' + grant['ticket']
+                candidate = ClientApi(row['url'], token=ticket)
+                try:
+                    if legacy:
+                        candidate._json_request('/v1/identity/link-legacy', method='POST', payload={'ticket': ticket, **legacy})
+                    device = candidate._json_request('/v1/auth/identity-session')['device']
+                    health = {**candidate.health(), 'server_name': row['name']}
+                finally:
+                    candidate.close()
+                return {'pairing': {'device': device, 'device_token': ticket}, 'health': health,
+                        'server_url': row['url'], 'profile_id': self.profile.profile_id}
+            profile = next((p for p in self.store.list_profiles() if p.server_id == row['id'] or (legacy and p.server_url.rstrip('/') == row['url'].rstrip('/'))), None)
+            if profile is None:
+                profile = self.store.add_profile()
+                profile.server_id = row['id']
+                profile.server_url = row['url']
+                profile.server_name = row['name']
+                self.store.save(profile)
+            self._activate_profile(self.store.set_active(profile.profile_id))
+            self._start_task(connect, self._pairing_complete, lambda error: self.home_page.status.setText(error))
+        def login():
+            if authority.vault.load():
+                try:
+                    return authority.request('/v2/servers')['servers']
+                except (ValueError, OSError):
+                    pass
+            return authority.login()
+        self._start_task(login, finish, lambda error: self.home_page.status.setText(error))
 
     def open_drive_setup(self):
         self._show_page(self.account_page)

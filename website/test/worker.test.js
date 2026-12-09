@@ -5,6 +5,34 @@ import worker from '../src/index.js';
 const origin = 'https://cloud-storage-site.example';
 const backend = 'https://cloud-storage.prosto-v-odin1.workers.dev';
 const captchaConfig = {TURNSTILE_SECRET:'unit-test-secret',TURNSTILE_SITE_KEY:'unit-test-public-key'};
+test('identity stays opt-in and does not fall back to a storage password endpoint',async()=>{
+  let called=false;
+  const response=await worker.fetch(new Request(origin+'/v2/config'),{STORAGE_SERVER:{fetch:async()=>{called=true;return Response.json({});}}});
+  assert.equal(response.status,503);
+  assert.equal(called,false);
+});
+test('identity storage gateway streams bodies and never forwards central credentials to storage',async t=>{
+  let observed;
+  t.mock.method(globalThis,'fetch',async request=>{observed=request;return Response.json({received_bytes:4});});
+  const response=await worker.fetch(new Request(origin+'/v2/storage/server1/uploads/upload1',{
+    method:'PATCH',headers:{Origin:origin,Cookie:'cs_identity=global_cookie; unrelated=private',Authorization:'Bearer global_native','X-CSRF-Token':'csrf','Content-Type':'application/offset+octet-stream','Upload-Offset':'0'},body:new Uint8Array([1,2,3,4]),duplex:'half',
+  }),{IDENTITY_STORAGE_ORIGINS:'https://storage.example',IDENTITY:{fetch:async request=>{
+    assert.equal(request.headers.get('Cookie'),'cs_identity=global_cookie');
+    assert.equal(request.headers.get('X-CSRF-Token'),'csrf');
+    return Response.json({ticket:'server_only_ticket',server_url:'https://storage.example'});
+  }}});
+  assert.equal(response.status,200);
+  assert.equal(observed.url,'https://storage.example/v1/uploads/upload1');
+  assert.equal(observed.headers.get('Authorization'),'Bearer csi_server_only_ticket');
+  assert.equal(observed.headers.get('Cookie'),null);
+  assert.equal(observed.headers.get('X-CSRF-Token'),null);
+  assert.deepEqual([...new Uint8Array(await observed.arrayBuffer())],[1,2,3,4]);
+});
+test('identity gateway rejects unapproved storage origins and foreign-site mutations',async()=>{
+  const env={IDENTITY_STORAGE_ORIGINS:'https://storage.example',IDENTITY:{fetch:async()=>Response.json({ticket:'x',server_url:'https://evil.example'})}};
+  assert.equal((await worker.fetch(new Request(origin+'/v2/storage/id/spaces'),env)).status,503);
+  assert.equal((await worker.fetch(new Request(origin+'/v2/accounts',{method:'POST',headers:{Origin:'https://evil.example'},body:'{}'}),env)).status,403);
+});
 test('live status reports an unreachable storage server without taking the website down', async () => {
   const result = await worker.fetch(new Request(origin+'/v1/site/servers'), {STORAGE_SERVER:{fetch:async()=>{throw Error('offline');}}});
   const data = await result.json();

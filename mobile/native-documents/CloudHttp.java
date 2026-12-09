@@ -25,7 +25,7 @@ final class CloudHttp {
         return result.toString();
     }
     static HttpURLConnection connect(Context context, String route, String identity) throws Exception {
-        JSONObject session = CloudSession.read(context);
+        JSONObject session = CloudIdentity.renew(context, CloudSession.read(context));
         if (session.optString("token").isEmpty() || (identity != null && !identity.equals(identity(session))))
             throw new IOException("Подключение к облаку изменилось");
         if (!route.startsWith("/v1/")) throw new IOException("Invalid API route");

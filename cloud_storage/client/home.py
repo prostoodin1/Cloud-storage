@@ -32,6 +32,7 @@ class HomePage(QWidget):
     refresh_requested = Signal()
     invitation_requested = Signal()
     drive_requested = Signal()
+    identity_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -53,6 +54,10 @@ class HomePage(QWidget):
         subtitle = QLabel('Выберите сервер, создайте аккаунт и подключите личное хранилище.')
         subtitle.setWordWrap(True)
         outer.addWidget(subtitle)
+        identity = QPushButton('Войти в Cloud Storage через браузер')
+        identity.setProperty('primary', True)
+        identity.clicked.connect(self.identity_requested)
+        outer.addWidget(identity)
         panel = QFrame()
         panel.setStyleSheet('QFrame {background: rgba(15, 23, 35, 205); border: 1px solid #536274; border-radius: 20px;} QListWidget {background: transparent; border: 0;} QListWidget::item {padding: 14px 12px; margin: 4px 0; border: 1px solid transparent; border-radius: 12px;} QListWidget::item:selected {background: rgba(215,190,145,35); border-color: #9c8b73; color: #fff;} QLabel {background: transparent; border: 0;}')
         columns = QHBoxLayout(panel)
@@ -84,7 +89,7 @@ class HomePage(QWidget):
         connect.setProperty('primary', True)
         connect.clicked.connect(self.open_server)
         right.addWidget(connect)
-        signup = QPushButton('Создать аккаунт на сайте · 100 ГБ')
+        signup = QPushButton('Создать единый аккаунт на сайте')
         signup.clicked.connect(self.website_requested)
         right.addWidget(signup)
         invitation = QPushButton('У меня приглашение в закрытую сеть')

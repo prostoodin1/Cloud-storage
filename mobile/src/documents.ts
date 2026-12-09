@@ -1,5 +1,6 @@
 import { NativeModules, Platform } from 'react-native';
 import type { ConnectionProfile } from './types';
+import { identityProviderRefresh } from './identity';
 
 export type DocumentsStatus = { pending: number; interrupted: number; error: string };
 
@@ -34,9 +35,10 @@ export async function connectDocuments(
   connection: ConnectionProfile | null, token: string, remoteSession: string,
 ): Promise<void> {
   if (Platform.OS !== 'android' || !NativeModules.CloudDocuments) return;
+  const identityRefresh = connection && token.startsWith('csi_') ? await identityProviderRefresh() : '';
   await NativeModules.CloudDocuments.setSession(JSON.stringify(
     connection && token ? {
-      serverUrl: connection.serverUrl, serverName: connection.serverName, userId: connection.userId ?? '', token, remoteSession,
+      serverUrl: connection.serverUrl, serverName: connection.serverName, userId: connection.userId ?? '', token, remoteSession, identityRefresh,
     } : {},
   ));
 }

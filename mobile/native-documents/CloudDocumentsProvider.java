@@ -42,7 +42,7 @@ public class CloudDocumentsProvider extends DocumentsProvider {
         }
     }
     private HttpURLConnection connect(String route) throws Exception {
-        JSONObject session = CloudSession.read(getContext());
+        JSONObject session = CloudIdentity.renew(getContext(), CloudSession.read(getContext()));
         String base = session.optString("serverUrl");
         URL url = new URL(base + route);
         if (!"https".equals(url.getProtocol())) throw new IOException("HTTPS required");
@@ -286,7 +286,7 @@ public class CloudDocumentsProvider extends DocumentsProvider {
                 fileSize = metadata.getLong(4);
             }
             final long size = fileSize;
-            final String session = CloudSession.read(getContext()).toString();
+            final String session = CloudHttp.identity(CloudSession.read(getContext()));
             StringBuilder path = new StringBuilder();
             for (String segment : parts[1].split("/")) {
                 if (path.length() > 0) path.append("/");
@@ -305,7 +305,7 @@ public class CloudDocumentsProvider extends DocumentsProvider {
                         HttpURLConnection connection = null;
                         try {
                             if (cancellation != null) cancellation.throwIfCanceled();
-                            if (!session.equals(CloudSession.read(getContext()).toString())) throw new IOException("Session changed");
+                            if (!session.equals(CloudHttp.identity(CloudSession.read(getContext())))) throw new IOException("Session changed");
                             int length = (int) Math.min(Math.min(requested, data.length), size - offset);
                             connection = connect(route);
                             connection.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + length - 1));

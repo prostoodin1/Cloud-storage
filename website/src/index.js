@@ -110,6 +110,51 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/account' || path.startsWith('/account/')) {
+      const asset = new URL(request.url);
+      asset.pathname = path === '/account' || path === '/account/' ? '/account/index.html' : path;
+      if (!['GET', 'HEAD'].includes(request.method)) return secure(json({detail:'Method not allowed'},405));
+      return secure(await env.ASSETS.fetch(new Request(asset, request)));
+    }
+    if (path.startsWith('/v2/')) {
+      if (!env.IDENTITY) return secure(json({detail:'Единый аккаунт ещё не включён. Существующий вход на сервер продолжает работать.',enabled:false},503));
+      if (MUTATIONS.has(request.method) && request.headers.get('origin') && request.headers.get('origin') !== url.origin) return secure(json({detail:'Запрос с другого сайта запрещён'},403));
+      try {
+        const headers = new Headers();
+        for (const name of ['content-type','authorization','origin','x-csrf-token']) if (request.headers.has(name)) headers.set(name,request.headers.get(name));
+        const cookie=(request.headers.get('cookie')||'').split(';').map(value=>value.trim()).find(value=>/^cs_identity=[A-Za-z0-9_-]+$/.test(value));
+        if(cookie) headers.set('Cookie',cookie);
+        const storage=/^\/v2\/storage\/([A-Za-z0-9_-]+)\/(spaces(?:\/.*)?|uploads\/.*)$/.exec(path);
+        const migration=/^\/v2\/migration\/([A-Za-z0-9_-]+)$/.exec(path);
+        if(migration){
+          if(request.method!=='POST')return secure(json({detail:'Method not allowed'},405));
+          const payload=await smallJson(request);
+          const grant=await env.IDENTITY.fetch(new Request(new URL('/v2/servers/'+migration[1]+'/ticket',request.url),{method:'POST',headers}));
+          if(!grant.ok)return secure(grant);
+          const data=await grant.json(),target=new URL(data.server_url);
+          if(target.protocol!=='https:'||!(env.IDENTITY_STORAGE_ORIGINS||'').split(',').map(value=>value.trim()).includes(target.origin))return secure(json({detail:'Маршрут сервера ещё не подготовлен'},503));
+          return secure(await fetch(new Request(new URL('/v1/identity/link-legacy',target),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:'csi_'+data.ticket,username:payload.username,password:payload.password}),redirect:'manual'})));
+        }
+        if(storage){
+          // Ask the authority to check the session, CSRF and membership. Never
+          // forward its global cookie or token to a storage server.
+          const grant=await env.IDENTITY.fetch(new Request(new URL('/v2/servers/'+storage[1]+'/ticket',request.url),{method:['GET','HEAD'].includes(request.method)?'GET':'POST',headers}));
+          if(!grant.ok)return secure(grant);
+          const data=await grant.json();
+          const target=new URL(data.server_url);
+          const origins=(env.IDENTITY_STORAGE_ORIGINS||'').split(',').map(value=>value.trim());
+          if(target.protocol!=='https:'||target.username||target.password||!origins.includes(target.origin))return secure(json({detail:'Маршрут сервера ещё не подготовлен'},503));
+          const route='/v1/'+storage[2]+url.search;
+          if(storage[2].split('/').some(part=>['.','..'].includes(part)))return secure(json({detail:'Not found'},404));
+          const outgoing=new Headers({'Authorization':'Bearer csi_'+data.ticket});
+          for(const name of ['content-type','upload-offset','range','if-range','if-match','prefer'])if(request.headers.has(name))outgoing.set(name,request.headers.get(name));
+          const result=await fetch(new Request(new URL(route,target),{method:request.method,headers:outgoing,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual',duplex:'half'}));
+          const clean=new Headers(result.headers);clean.delete('set-cookie');
+          return secure(new Response(result.body,{status:result.status,headers:clean}));
+        }
+        return secure(await env.IDENTITY.fetch(new Request(request.url,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,duplex:'half',redirect:'manual'})));
+      }catch{return secure(json({detail:'Служба аккаунтов временно недоступна. Ваши файлы остаются на сервере.'},503));}
+    }
     if (path === '/site-health') return secure(json({site: 'Cloud Storage', status: 'ok'}));
     if (path === '/v1/site/captcha' && request.method === 'GET') {
       return secure(json({enabled: Boolean(env.TURNSTILE_SECRET && env.TURNSTILE_SITE_KEY), sitekey: env.TURNSTILE_SITE_KEY || ''}));

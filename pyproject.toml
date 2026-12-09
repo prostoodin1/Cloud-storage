@@ -39,6 +39,7 @@ cloud-storage-core = "cloud_storage.core.main:main"
 cloud-storage-client = "cloud_storage.client.main:main"
 cloud-storage-containers = "cloud_storage.container_manager.main:main"
 cloud-storage = "cloud_storage.cli:main"
+cloud-storage-identity = "cloud_storage.identity.main:main"
 
 [project.urls]
 Repository = "https://github.com/prostoodin1/Cloud-storage"
@@ -52,6 +53,7 @@ include = ["cloud_storage*"]
 
 [tool.setuptools.package-data]
 "cloud_storage.core" = ["web_assets/*"]
+"cloud_storage.identity" = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

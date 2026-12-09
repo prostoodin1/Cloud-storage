@@ -18,6 +18,7 @@ function loadApi(fetch) {
     require(name) {
       if (name === 'expo/fetch') return { fetch };
       if (name === './documents') return { hasCloudCertificatePin: async () => false };
+      if (name === './identity') return { refreshIdentityTicket: async value => value };
       throw new Error(name);
     },
   });

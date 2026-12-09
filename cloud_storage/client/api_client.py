@@ -516,6 +516,10 @@ class ClientApi:
     def _headers(self) -> dict[str, str]:
         # Public zrok frontends may otherwise return an HTML consent page to an API client.
         headers = {"Accept": "application/json", "skip_zrok_interstitial": "1"}
+        if self.token and self.token.startswith('csi_'):
+            from cloud_storage.client.identity import refreshed_ticket
+            from cloud_storage.client.settings import default_client_data_directory
+            self.token = refreshed_ticket(default_client_data_directory(), self.token, self.server_url)
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if self.remote_session:

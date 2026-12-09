@@ -309,7 +309,7 @@ class DeviceTokenVault:
         self.legacy_path = data_directory / "device-token.bin"
 
     def store(self, token: str) -> None:
-        if not token.startswith("csd_") or len(token) < 50:
+        if not token.startswith(("csd_", "csi_")) or len(token) < 50:
             raise ValueError("invalid device token")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = token.encode("utf-8")
@@ -348,7 +348,7 @@ class DeviceTokenVault:
                 unprotected = win32crypt.CryptUnprotectData(payload, None, None, None, 0)
                 payload = unprotected[1] if isinstance(unprotected, tuple) else unprotected
             token = payload.decode("utf-8")
-            if not token.startswith("csd_") or len(token) < 50:
+            if not token.startswith(("csd_", "csi_")) or len(token) < 50:
                 return None
             if migrate_legacy:
                 self.store(token)
@@ -369,9 +369,10 @@ class RemoteSessionVault:
         if not safe_profile_id:
             raise ValueError("invalid client profile id")
         self.path = data_directory / "sessions" / f"{safe_profile_id}.bin"
+        self.identity = safe_profile_id == 'identity-global-v2'
 
     def store(self, token: str) -> None:
-        if not token.startswith("css_") or len(token) < 80:
+        if not (token.startswith('cir_') and len(token) >= 40 if self.identity else token.startswith('css_') and len(token) >= 80):
             raise ValueError("invalid internet session token")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = token.encode("utf-8")
@@ -404,7 +405,8 @@ class RemoteSessionVault:
                 unprotected = win32crypt.CryptUnprotectData(payload, None, None, None, 0)
                 payload = unprotected[1] if isinstance(unprotected, tuple) else unprotected
             token = payload.decode("utf-8")
-            return token if token.startswith("css_") and len(token) >= 80 else None
+            valid = token.startswith('cir_') and len(token) >= 40 if self.identity else token.startswith('css_') and len(token) >= 80
+            return token if valid else None
         except (OSError, UnicodeDecodeError):
             return None
 

@@ -14,6 +14,7 @@ import { TabBar, type MainTab } from './src/components/TabBar';
 import { Brand, Screen } from './src/components/Ui';
 import { FilesScreen, type UploadAsset } from './src/screens/FilesScreen';
 import { ServersScreen } from './src/screens/ServersScreen';
+import { IdentityScreen } from './src/screens/IdentityScreen';
 import { clearPendingRegistration, type DirectoryServer } from './src/network';
 import { rememberAccount, restoreAccount, forgetAccount } from './src/rememberedAccounts';
 import { mergeTransferRecords } from './src/transferLease';
@@ -79,6 +80,7 @@ function MainApp() {
   const persisted = useMemo(() => loadState(), []);
   const [stage, setStage] = useState<Stage>('boot');
   const [connection, setConnection] = useState<ConnectionProfile | null>(persisted.connection);
+  const [legacyIdentity, setLegacyIdentity] = useState(false);
   const [selectedServer, setSelectedServer] = useState<DirectoryServer | undefined>();
   const [signupInvitation, setSignupInvitation] = useState('');
   const [deviceToken, setDeviceToken] = useState('');
@@ -784,6 +786,7 @@ function MainApp() {
   }
 
   if (stage === 'servers') {
+    if (!legacyIdentity) return <IdentityScreen onConnected={connected} onLegacy={()=>setLegacyIdentity(true)}/>;
     return <><StatusBar style="light" /><ServersScreen onSelected={selectServer}
       onBack={connection ? () => setStage('boot') : undefined} /></>;
   }

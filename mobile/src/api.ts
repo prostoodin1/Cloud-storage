@@ -1,5 +1,6 @@
 import { fetch } from 'expo/fetch';
 import { hasCloudCertificatePin } from './documents';
+import { refreshIdentityTicket } from './identity';
 
 import type {
   FileEntry,
@@ -82,6 +83,7 @@ export class CloudApi {
     init: RequestInit = {},
     authenticated = true,
   ): Promise<T> {
+    if (authenticated && this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -265,6 +267,7 @@ export class CloudApi {
   }
 
   async uploadChunk(uploadId: string, offset: number, chunk: Blob): Promise<number> {
+    if (this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const budget = Math.max(60_000, Math.min(600_000, chunk.size / (32 * 1024) * 1000 + 30_000));
     const timer = setTimeout(() => controller.abort(), budget);
@@ -313,6 +316,7 @@ export class CloudApi {
   }
 
   async downloadFull(spaceId: string, logicalPath: string) {
+    if (this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {
@@ -323,6 +327,7 @@ export class CloudApi {
   }
 
   async downloadRange(spaceId: string, logicalPath: string, offset: number, length: number, sha256: string) {
+    if (this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30_000);
     try {

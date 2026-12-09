@@ -167,6 +167,7 @@ class ServerStartPanel(QFrame):
     accounts_requested = Signal()
     devices_requested = Signal()
     portal_requested = Signal()
+    identity_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -175,6 +176,9 @@ class ServerStartPanel(QFrame):
         title = note("С чего начнём?")
         title.setStyleSheet("font-size: 24px; font-weight: 700")
         layout.addWidget(title)
+        identity = QPushButton('Привязать сервер к единому аккаунту')
+        identity.clicked.connect(self.identity_requested)
+        layout.addWidget(identity)
         layout.addWidget(note("Я владелец сервера: создаю аккаунты и приглашаю участников. На телефоне и другом ПК участник выбирает сервер и входит в свой аккаунт."))
         row = QHBoxLayout()
         for text, signal in (("Настроить сервер по шагам", self.setup_requested),

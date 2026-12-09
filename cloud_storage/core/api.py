@@ -76,6 +76,24 @@ from cloud_storage.core.web import BrowserAccess
 from cloud_storage.pairing import build_dynamic_pairing_code, verify_dynamic_pairing_code
 
 
+class IdentityBinding(BaseModel):
+    id: str = Field(min_length=10, max_length=100, pattern='^[A-Za-z0-9_-]+$')
+    issuer: str = Field(max_length=512)
+    public_key: str = Field(max_length=100)
+    server_secret: SecretStr = Field(min_length=32, max_length=256)
+    storage_root_id: str | None = Field(default=None, max_length=100)
+
+
+class IdentityOwnership(BaseModel):
+    account_id: str = Field(min_length=10, max_length=100, pattern='^[A-Za-z0-9_-]+$')
+
+
+class IdentityLegacyLink(BaseModel):
+    ticket: SecretStr = Field(max_length=8192)
+    username: str = Field(min_length=3, max_length=32)
+    password: SecretStr = Field(max_length=128)
+
+
 class SpaceCapabilitiesRequest(BaseModel):
     read: bool = True
     upload: bool = True
@@ -515,6 +533,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         # stable line; recovery of interrupted jobs remains enabled at startup.
         runtime.control.start()
         app.state.network_publisher.start()
+        app.state.identity_bridge.start()
         cleanup_stop = asyncio.Event()
         cleanup_task = asyncio.create_task(expire_uploads(cleanup_stop))
         try:
@@ -524,6 +543,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             await cleanup_task
             await upload_completion.close()
             app.state.network_publisher.stop()
+            app.state.identity_bridge.stop.set()
             runtime.control.stop()
             runtime.diagnostics.stop_monitor()
 
@@ -639,6 +659,9 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         )
 
     browser = BrowserAccess(runtime, login_allowed=allow_web_login)
+    from cloud_storage.core.identity_bridge import IdentityBridge
+    identity_bridge = IdentityBridge(runtime)
+    app.state.identity_bridge = identity_bridge
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=(
@@ -675,6 +698,9 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             "/v1/auth/register",
             "/v1/auth/signup",
             "/v1/auth/sign-in",
+            "/v1/auth/identity-session",
+            "/v1/identity/public-key",
+            "/v1/identity/link-legacy",
             "/v1/portal/server",
             "/v1/public/servers",
             "/v1/web/signup",
@@ -896,6 +922,8 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             return browser.authenticate(request)
         if credentials.scheme.casefold() != "bearer":
             raise HTTPException(status_code=401, detail="device authorization required")
+        if credentials.credentials.startswith('csi_'):
+            return identity_bridge.authenticate(request, credentials.credentials)
         try:
             device = runtime.repository.authenticate_device(credentials.credentials)
             # A trusted device token is the durable result of pairing.  Requiring a
@@ -919,10 +947,13 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     def require_pairing_device(
+        request: Request,
         credentials: HTTPAuthorizationCredentials | None = Depends(bearer),  # noqa: B008
     ) -> DeviceRecord:
         if credentials is None or credentials.scheme.casefold() != "bearer":
             raise HTTPException(status_code=401, detail="device authorization required")
+        if credentials.credentials.startswith('csi_'):
+            return identity_bridge.authenticate(request, credentials.credentials)
         try:
             return runtime.repository.authenticate_device(
                 credentials.credentials, allow_pending=True
@@ -2708,6 +2739,49 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
             "quota_bytes": user.quota_bytes,
         }
 
+    @app.get('/v1/auth/identity-session')
+    def identity_session(device: DeviceRecord = Depends(require_device)):
+        return {'device': asdict(device)}
+
+    @app.get('/v1/admin/identity', dependencies=[Depends(require_manager)])
+    def identity_configuration():
+        return {'enabled': identity_bridge.enabled, 'server_id': identity_bridge.server}
+
+    @app.get('/v1/identity/public-key')
+    def enrollment_public_key():
+        from cloud_storage.identity.crypto import SigningKey
+        return {'public_key': SigningKey(runtime.config.data_directory/'identity-enrollment.pem').public}
+
+    @app.post('/v1/admin/identity/ownership', dependencies=[Depends(require_manager)])
+    def prove_identity_ownership(body: IdentityOwnership):
+        from cloud_storage.identity.crypto import SigningKey
+        origin = runtime.config.cloudflare_public_url or runtime.config.remote_public_url
+        if not origin or not origin.startswith('https://'):
+            raise HTTPException(409, 'Сначала подготовьте защищённое подключение сервера')
+        return {'origin': origin.rstrip('/'), 'proof': SigningKey(runtime.config.data_directory/'identity-enrollment.pem').sign({
+            'purpose': 'server-enrollment', 'sub': body.account_id, 'origin': origin.rstrip('/'), 'iat': int(time.time())})}
+
+    @app.post('/v1/identity/link-legacy')
+    def link_identity_legacy(body: IdentityLegacyLink, request: Request):
+        from cloud_storage.identity.crypto import verify_ticket
+        if not identity_bridge.enabled:
+            raise HTTPException(503, 'Единый вход ещё не настроен')
+        source = request.client.host if request.client else 'unknown'
+        if not web_login_account_limiter.allow('identity-link:'+body.username.casefold()) or not web_login_source_limiter.allow('identity-link:'+source):
+            raise HTTPException(429, 'Слишком много попыток. Подождите 5 минут')
+        try:
+            claims = verify_ticket(body.ticket.get_secret_value().removeprefix('csi_'), identity_bridge.public, identity_bridge.issuer, identity_bridge.server, int(time.time()))
+        except Exception:
+            raise HTTPException(401, 'Сеанс завершён') from None
+        user_id = identity_bridge.link_legacy(claims['sub'], body.username, body.password.get_secret_value())
+        return {'user_id': user_id, 'message': 'Аккаунт связан. Файлы и пространства сохранены'}
+
+    @app.post('/v1/admin/identity', dependencies=[Depends(require_manager)])
+    def configure_identity(body: IdentityBinding):
+        payload = body.model_dump()
+        payload['server_secret'] = body.server_secret.get_secret_value()
+        return identity_bridge.configure(payload)
+
     @app.patch("/v1/account", tags=["account"])
     def change_account_credentials(
         body: AccountCredentialsRequest,
@@ -2853,7 +2927,7 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
         }
 
     @app.get("/v1/spaces", tags=["files"])
-    def list_spaces(device: DeviceRecord = Depends(require_device)):  # noqa: B008
+    def list_spaces(request: Request, device: DeviceRecord = Depends(require_device)):  # noqa: B008
         result = []
         for item in runtime.repository.list_spaces_for_user(device.user_id):
             used = runtime.storage.space_usage(item.id)
@@ -2864,6 +2938,10 @@ def create_app(config: CoreConfig | None = None) -> FastAPI:
                     "free_bytes": max(0, item.quota_bytes - used),
                 }
             )
+        if getattr(request.state, 'identity_permission', '') == 'read':
+            for row in result:
+                for capability in ['can_upload','can_modify','can_delete','can_share']:
+                    row[capability] = False
         return result
 
     @app.get("/v1/spaces/{space_id}/entries", tags=["files"])

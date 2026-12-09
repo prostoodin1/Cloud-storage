@@ -112,7 +112,6 @@ export default {
     const path = url.pathname;
     if (path === '/account' || path.startsWith('/account/')) {
       const asset = new URL(request.url);
-      asset.pathname = path === '/account' || path === '/account/' ? '/account/index.html' : path;
       if (!['GET', 'HEAD'].includes(request.method)) return secure(json({detail:'Method not allowed'},405));
       return secure(await env.ASSETS.fetch(new Request(asset, request)));
     }

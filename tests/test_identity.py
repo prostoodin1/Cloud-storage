@@ -192,7 +192,10 @@ def test_pkce_refresh_rotation_and_session_revocation(authority):
     )
     sessions = client.get("/v2/sessions").json()["sessions"]
     native = next(row for row in sessions if row["kind"] == "access")
+    provider = client.post('/v2/oauth/provider-session', headers={'Authorization': 'Bearer ' + second['access_token']})
+    assert provider.status_code == 200, provider.text
     assert client.delete("/v2/sessions/" + native["id"]).status_code == 200
+    assert client.post('/v2/oauth/token', json={'grant_type':'refresh_token', 'refresh_token':provider.json()['refresh_token']}).status_code == 401
     assert (
         client.get(
             "/v2/me", headers={"Authorization": "Bearer " + second["access_token"]}
@@ -301,14 +304,27 @@ def test_real_storage_round_trip_ticket_scope_read_only_and_revocation(authority
     assert client.get(path, headers=headers).status_code == 403
 
 
-def test_local_account_link_preserves_identity_and_existing_files(authority, tmp_path):
+def test_local_account_link_preserves_identity_and_existing_files(authority, tmp_path, monkeypatch):
     from cloud_storage.core.api import create_app as storage_app
     from cloud_storage.core.config import CoreConfig
-
-    core = storage_app(CoreConfig(data_directory=tmp_path / "legacy"))
-    repository = core.state.runtime.repository
-    user, space = repository.create_user("legacy", "Existing", 5 * 1024**3, password=PASSWORD)
-    bridge = core.state.identity_bridge
+    from fastapi import HTTPException
+    center,account,server=owner(authority)
+    core=storage_app(CoreConfig(data_directory=tmp_path/'legacy'))
+    repository=core.state.runtime.repository
+    user,space=repository.create_user('legacy','Existing',5*1024**3,password=PASSWORD)
+    bridge=core.state.identity_bridge
+    bridge.issuer=ORIGIN
+    bridge.server=server['id']
+    bridge.public=server['public_key']
+    bridge.secret=server['server_secret']
+    bridge.last_sync=10**30
+    def report(subject,local_user,quota):
+        response=center.post('/v2/servers/'+server['id']+'/migrations',
+            headers={'Authorization':'Bearer '+server['server_secret']},
+            json={'account':subject,'local_user':local_user,'quota_bytes':quota})
+        assert response.status_code==200,response.text
+        return response.json()
+    monkeypatch.setattr(bridge,'report_migration',report)
     client=TestClient(core)
     signed_in=client.post('/v1/auth/sign-in',json={'username':'legacy','password':PASSWORD}).json()
     old_headers={'Authorization':'Bearer '+signed_in['device_token']}
@@ -316,23 +332,22 @@ def test_local_account_link_preserves_identity_and_existing_files(authority, tmp
         db.execute("UPDATE storage_roots SET max_fill_percent=99,min_free_bytes=0 WHERE id='default'")
     route='/v1/spaces/'+space.id+'/files/preserved.txt'
     assert client.put(route,headers=old_headers,content=b'existing-user-data').status_code==201
-    assert bridge.link_legacy("subject", "legacy", PASSWORD) == user.id
+    assert bridge.link_legacy(account['id'],'legacy',PASSWORD)==user.id
+    assert bridge.link_legacy(account['id'],'legacy',PASSWORD)==user.id
     with core.state.runtime.database.connection() as db:
-        assert (
-            db.execute(
-                "SELECT user_id FROM identity_accounts WHERE subject=?", ("subject",)
-            ).fetchone()[0]
-            == user.id
-        )
-        assert (
-            db.execute("SELECT id FROM spaces WHERE owner_user_id=?", (user.id,)).fetchone()[0]
-            == space.id
-        )
-    from fastapi import HTTPException
-
+        assert db.execute('SELECT user_id FROM identity_accounts WHERE subject=?',(account['id'],)).fetchone()[0]==user.id
+        assert db.execute('SELECT id FROM spaces WHERE owner_user_id=?',(user.id,)).fetchone()[0]==space.id
+    grant=center.post('/v2/servers/'+server['id']+'/ticket').json()
+    assert client.get(route,headers={'Authorization':'Bearer csi_'+grant['ticket']}).content==b'existing-user-data'
+    assert repository.get_user(user.id).quota_bytes==5*1024**3
     with pytest.raises(HTTPException):
-        bridge.link_legacy("different-subject", "legacy", PASSWORD)
-    assert client.get(route,headers=old_headers).content==b'existing-user-data'
+        bridge.link_legacy('different-subject','legacy',PASSWORD)
+    updated=center.patch('/v2/servers/'+server['id']+'/members/'+account['id'],json={'email':account['email'],'quota_gib':2,'permission':'write'})
+    assert updated.status_code==200
+    bridge.link_legacy(account['id'],'legacy',PASSWORD)
+    grant=center.post('/v2/servers/'+server['id']+'/ticket').json()
+    assert client.get(route,headers={'Authorization':'Bearer csi_'+grant['ticket']}).content==b'existing-user-data'
+    assert repository.get_user(user.id).quota_bytes==2*1024**3
 
 
 def test_email_change_keeps_account_id_and_revokes_old_sessions(authority):
@@ -361,3 +376,98 @@ def test_pending_registration_invalidates_old_confirmation_and_carries_context(a
     confirmed=client.post('/v2/accounts/verify',json={'token':new})
     assert confirmed.status_code==200
     assert confirmed.json()['context']=='invite=test-invitation'
+
+
+def test_email_budget_is_not_reset_by_short_login_limit_windows(authority, monkeypatch):
+    import cloud_storage.identity.store as module
+    clock = [1000]
+    monkeypatch.setattr(module, 'now', lambda:clock[0])
+    store = authority[0].state.store
+    assert store.limit('mail-budget', 1, 86400)
+    clock[0] += 400
+    assert store.limit('login-budget', 10, 300)
+    assert not store.limit('mail-budget', 1, 86400)
+    clock[0] += 86400
+    assert store.limit('mail-budget', 1, 86400)
+
+
+def test_lost_authenticator_can_be_replaced_with_a_one_use_recovery_code(authority):
+    client,_ = registered(authority)
+    setup = client.post('/v2/mfa/setup', json={'password':PASSWORD}).json()
+    confirmed = client.post('/v2/mfa/confirm', json={'code':totp(setup['secret'], now()//30)})
+    assert confirmed.status_code == 200
+    recovery = confirmed.json()['recovery_codes'][0]
+    assert client.post('/v2/mfa/setup', json={'password':PASSWORD}).status_code == 403
+    replacement = client.post('/v2/mfa/setup', json={'password':PASSWORD,'otp':recovery})
+    assert replacement.status_code == 200,replacement.text
+    second = client.post('/v2/mfa/confirm', json={'code':totp(replacement.json()['secret'],now()//30)})
+    assert second.status_code == 200,second.text
+    with authority[0].state.store.db() as db:
+        assert db.execute('SELECT count(*) FROM recovery').fetchone()[0] == 10
+
+
+def test_local_owner_setup_requires_one_use_email_proof_and_own_password(authority):
+    from cloud_storage.identity.bootstrap import invite_owner
+    app,mail=authority
+    assert invite_owner(app,'owner@example.com')
+    value=parse_qs(urlsplit(mail[-1][2]).fragment)['token'][0]
+    client=TestClient(app,base_url=ORIGIN)
+    assert client.post('/v2/accounts/bootstrap',json={'token':'wrong','password':PASSWORD}).status_code==400
+    response=client.post('/v2/accounts/bootstrap',json={'token':value,'password':PASSWORD})
+    assert response.status_code==200,response.text
+    assert client.get('/v2/me').json()['email']=='owner@example.com'
+    assert client.post('/v2/accounts/bootstrap',json={'token':value,'password':PASSWORD}).status_code==400
+    assert not invite_owner(app,'owner@example.com')
+    with pytest.raises(ValueError):
+        invite_owner(app,'unlisted@example.com')
+
+
+def test_windows_browser_callback_and_protected_refresh_survive_restart(authority,tmp_path,monkeypatch):
+    import http.client
+    import threading
+    import cloud_storage.client.identity as desktop
+    browser,_=registered(authority)
+    native=TestClient(authority[0],base_url=ORIGIN)
+    callback_status=[]
+    failures=[]
+    class Connection:
+        def __init__(self,*args,**kwargs):
+            self.response=None
+        def request(self,method,path,body=None,headers=None):
+            self.response=native.request(method,path,content=body,headers=headers)
+        def getresponse(self):
+            return self
+        @property
+        def status(self):
+            return self.response.status_code
+        def read(self,*args):
+            return self.response.content
+        def close(self):
+            pass
+    monkeypatch.setattr(desktop.http.client,'HTTPSConnection',Connection)
+    def open_browser(url):
+        params={key:value[0] for key,value in parse_qs(urlsplit(url).fragment).items()}
+        def complete():
+            try:
+                approved=browser.post('/v2/oauth/authorize',json=params)
+                assert approved.status_code==200
+                target=urlsplit(approved.json()['redirect'])
+                connection=http.client.HTTPConnection(target.hostname,target.port,timeout=10)
+                connection.request('GET','/callback?state=wrong&code=stolen')
+                response=connection.getresponse();callback_status.append(response.status);response.read();connection.close()
+                connection=http.client.HTTPConnection(target.hostname,target.port,timeout=10)
+                connection.request('GET',target.path+'?'+target.query)
+                response=connection.getresponse();callback_status.append(response.status);response.read();connection.close()
+            except BaseException as error:
+                failures.append(error)
+        threading.Thread(target=complete,daemon=True).start()
+    monkeypatch.setattr(desktop.webbrowser,'open',open_browser)
+    client=desktop.IdentityClient(tmp_path,origin=ORIGIN)
+    assert client.login()==[]
+    assert not failures,failures
+    assert callback_status==[400,200]
+    first=client.vault.load()
+    assert first.startswith('cir_')
+    restarted=desktop.IdentityClient(tmp_path,origin=ORIGIN)
+    assert restarted.request('/v2/me')['email']=='owner@example.com'
+    assert restarted.vault.load()!=first

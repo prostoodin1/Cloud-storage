@@ -136,7 +136,7 @@ class IdentityClient:
         return self.request("/v2/servers/" + server + "/ticket", {})
 
 
-def refreshed_ticket(directory, value, server_url):
+def refreshed_ticket(directory, value, server_url, force=False):
     """Refresh only identity tickets; legacy device credentials are unchanged."""
     if not value or not value.startswith("csi_"):
         return value
@@ -145,7 +145,7 @@ def refreshed_ticket(directory, value, server_url):
     claims = json.loads(unb64(value[4:].split(".")[0]))
     if claims["iss"] != IDENTITY_ORIGIN:
         raise ValueError("Неизвестная служба входа")
-    if time.time() < claims["exp"] - 60:
+    if not force and time.time() < claims["exp"] - 60:
         return value
     grant = IdentityClient(directory).ticket(claims["aud"])
     if grant["server_url"].rstrip("/") != server_url.rstrip("/"):

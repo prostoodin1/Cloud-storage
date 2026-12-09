@@ -68,6 +68,10 @@ class IdentitySetupDialog(AsyncDialog):
         layout.addWidget(self.finish)
         layout.addWidget(self.error)
         layout.addWidget(self.progress)
+        def loaded_roots(rows):
+            if rows and not self.folder.text():
+                self.folder.setText(rows[0]['path'])
+        self.perform(self.client.list_storage_roots, loaded_roots)
 
     def pick_folder(self):
         value = QFileDialog.getExistingDirectory(self, "Папка для файлов Cloud Storage")
@@ -161,10 +165,7 @@ class IdentitySetupDialog(AsyncDialog):
                     == folder.replace("\\", "/").rstrip("/").casefold()
                 )
             readiness = self.client.storage_readiness()
-            if not readiness.get("ready"):
-                raise ValueError(
-                    "Хранилище не готово к записи. Проверьте свободное место и права на папку."
-                )
+            selected_ready = any(row['id']==current['id'] and row['ready'] for row in readiness.get('roots',[]))
             ownership = self.client._manager_request(
                 "/v1/admin/identity/ownership",
                 method="POST",
@@ -176,12 +177,13 @@ class IdentitySetupDialog(AsyncDialog):
             grant["storage_root_id"] = current["id"]
             self.client._manager_request("/v1/admin/identity", method="POST", payload=grant)
             self.client.update_portal_settings(False, False, quota)
-            return grant["id"]
+            return {'id':grant['id'],'ready':selected_ready}
 
         def done(server):
             self.finish.setEnabled(False)
             self.error.setText(
                 "Сервер привязан. Он появится в «Моих серверах» после проверки соединения. Приглашения создаются на сайте, в управлении этим сервером."
+                + ('' if server['ready'] else '\nЗапись пока недоступна: проверьте свободное место и настройки диска. Вход и чтение существующих файлов доступны. Защитные лимиты не изменены.')
             )
 
         self.perform(action, done)

@@ -114,6 +114,12 @@ class Heartbeat(BaseModel):
     ready: bool
 
 
+class LegacyMigration(BaseModel):
+    account: str = Field(min_length=10,max_length=100)
+    local_user: str = Field(min_length=1,max_length=100)
+    quota_bytes: int = Field(ge=1024**3,le=2**63-1)
+
+
 def canonical_email(value):
     value = value.strip().casefold()
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
@@ -165,7 +171,7 @@ def create_app(config: IdentityConfig):
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
                 "X-Frame-Options": "DENY",
-                "Content-Security-Policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+                "Content-Security-Policy": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self'; img-src 'self' data:; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             }
         )
         return response
@@ -227,6 +233,8 @@ def create_app(config: IdentityConfig):
         return row
 
     def send(email, purpose, value):
+        if not store.limit('email-total', 100, 86400) or not store.limit('email-target:'+digest(email), 10, 86400):
+            raise HTTPException(429, 'Достигнут лимит писем закрытого теста. Повторите позже', headers={'Retry-After':'3600'})
         try:
             config.mailer(
                 email,
@@ -323,6 +331,25 @@ def create_app(config: IdentityConfig):
         )
         return response
 
+    @app.post('/v2/accounts/bootstrap')
+    def finish_bootstrap(body: Reset, request: Request):
+        limited(request)
+        encoded = store.hasher.hash(body.password.get_secret_value())
+        with store.db() as db:
+            action = action_row(db, body.token, 'bootstrap')
+            account = db.execute('SELECT * FROM accounts WHERE id=?', (action['account'],)).fetchone()
+            if account['verified']:
+                raise HTTPException(409, 'Аккаунт уже настроен. Используйте обычный вход')
+            db.execute('UPDATE accounts SET password=?,verified=1,version=version+1 WHERE id=?', (encoded,action['account']))
+            db.execute('DELETE FROM sessions WHERE account=?', (action['account'],))
+            db.execute('DELETE FROM actions WHERE account=?', (action['account'],))
+            db.execute('DELETE FROM codes WHERE account=?', (action['account'],))
+            value = store.session(db, action['account'], 'Браузер')
+            store.audit(db, action['account'], 'account.bootstrapped')
+        response = JSONResponse({'message':'Аккаунт готов. Подключите свой сервер.'})
+        response.set_cookie(COOKIE,value,max_age=30*86400,secure=config.origin.startswith('https:'),httponly=True,samesite='lax',path='/')
+        return response
+
     @app.post("/v2/sessions")
     def login(body: Login, request: Request):
         email = canonical_email(body.email)
@@ -372,7 +399,8 @@ def create_app(config: IdentityConfig):
     def logout(request: Request):
         row = authenticate(request)
         with store.db() as db:
-            db.execute("DELETE FROM sessions WHERE hash=?", (row["hash"],))
+            db.execute("DELETE FROM sessions WHERE account=? AND device IN (?,?)",
+                       (row["account"], row["device"], "android-files-" + row["device"]))
         response = JSONResponse({"message": "Вы вышли"})
         response.delete_cookie(COOKIE, path="/")
         return response
@@ -409,8 +437,8 @@ def create_app(config: IdentityConfig):
             ).fetchone()
             if row:
                 db.execute(
-                    "DELETE FROM sessions WHERE device=? AND account=?",
-                    (row["device"], account["account"]),
+                    "DELETE FROM sessions WHERE device IN (?,?) AND account=?",
+                    (row["device"], "android-files-" + row["device"], account["account"]),
                 )
         return {"message": "Сеанс завершён"}
 
@@ -503,12 +531,15 @@ def create_app(config: IdentityConfig):
                 "UPDATE accounts SET pending_totp=? WHERE id=?", (secret, account["account"])
             )
             store.action(db, account['account'], 'mfa', ttl=900)
+        from urllib.parse import quote
+        import qrcode
+        from qrcode.image.svg import SvgPathImage
+        uri = 'otpauth://totp/CloudStorage:' + quote(account['email'],safe='') + '?' + urlencode({'secret':secret,'issuer':'CloudStorage'})
+        image = qrcode.make(uri,image_factory=SvgPathImage)
         return {
             "secret": secret,
-            "uri": "otpauth://totp/CloudStorage:"
-            + account["email"]
-            + "?"
-            + urlencode({"secret": secret, "issuer": "CloudStorage"}),
+            "uri": uri,
+            "qr": 'data:image/svg+xml;base64,' + base64.b64encode(image.to_string()).decode(),
         }
 
     @app.post("/v2/mfa/confirm")
@@ -710,6 +741,24 @@ def create_app(config: IdentityConfig):
                 for row in rows
             ]
         }
+
+    @app.post('/v2/servers/{sid}/migrations')
+    def preserve_legacy_quota(sid: str, body: LegacyMigration, request: Request):
+        value=request.headers.get('authorization','').removeprefix('Bearer ')
+        with store.db() as db:
+            server=db.execute('SELECT id FROM servers WHERE id=? AND secret=? AND enabled=1',(sid,digest(value))).fetchone()
+            member=db.execute('SELECT * FROM members WHERE server=? AND account=? AND enabled=1',(sid,body.account)).fetchone()
+            if not server or not member:
+                raise HTTPException(403,'Сервер или доступ участника не подтверждён')
+            existing=db.execute('SELECT * FROM migrations WHERE server=? AND (account=? OR local_user=?)',(sid,body.account,body.local_user)).fetchone()
+            if existing and (existing['account']!=body.account or existing['local_user']!=body.local_user):
+                raise HTTPException(409,'Прежний аккаунт уже связан с другим участником')
+            if not existing:
+                db.execute('INSERT INTO migrations VALUES(?,?,?)',(sid,body.account,body.local_user))
+                db.execute('UPDATE members SET quota=?,version=version+1 WHERE server=? AND account=?',(body.quota_bytes,sid,body.account))
+                store.audit(db,body.account,'legacy.migrated',sid)
+            current=db.execute('SELECT quota,version,permission FROM members WHERE server=? AND account=?',(sid,body.account)).fetchone()
+        return dict(current)
 
     @app.post("/v2/servers/{sid}/invitations", status_code=201)
     def invite(sid: str, body: InviteInput, request: Request):
@@ -923,5 +972,11 @@ def create_app(config: IdentityConfig):
         if asset not in {"app.js", "app.css"}:
             raise HTTPException(404)
         return FileResponse(ASSETS / asset)
+
+    @app.get('/account/hash/{asset}')
+    def hash_asset(asset: str):
+        if asset not in {'sha2.js','_md.js','_u64.js','utils.js','LICENSE.txt'}:
+            raise HTTPException(404)
+        return FileResponse(ASSETS/'hash'/asset)
 
     return app

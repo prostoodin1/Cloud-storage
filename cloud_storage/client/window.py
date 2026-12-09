@@ -549,12 +549,17 @@ class ClientWindow(QMainWindow):
         controls.addWidget(self.account_refresh_button)
         controls.addWidget(self.account_new_password_button)
         controls.addWidget(self.account_save_button)
+        self.identity_account_button = QPushButton('Открыть личный кабинет')
+        self.identity_account_button.clicked.connect(self.open_identity_account)
+        self.identity_account_button.hide()
+        controls.addWidget(self.identity_account_button)
         controls.addStretch()
         help_text = QLabel(
             "Требование к паролю: любое непустое значение. Ограничений по сложности нет. "
             "Логин и пароль сохраняются на этом компьютере в защищённом хранилище Windows."
         )
         help_text.setWordWrap(True)
+        self.account_help_text = help_text
         help_text.setProperty("muted", True)
         card_layout.addWidget(self.account_status)
         card_layout.addLayout(form)
@@ -1173,6 +1178,9 @@ class ClientWindow(QMainWindow):
                 try:
                     if legacy:
                         candidate._json_request('/v1/identity/link-legacy', method='POST', payload={'ticket': ticket, **legacy})
+                        grant = authority.ticket(row['id'])
+                        ticket = 'csi_' + grant['ticket']
+                        candidate.token = ticket
                     device = candidate._json_request('/v1/auth/identity-session')['device']
                     health = {**candidate.health(), 'server_name': row['name']}
                 finally:
@@ -1459,6 +1467,20 @@ class ClientWindow(QMainWindow):
         )
 
     def refresh_account(self) -> None:
+        unified = bool(self.token and self.token.startswith('csi_'))
+        self.identity_account_button.setVisible(unified)
+        self.account_new_password_button.setVisible(not unified)
+        self.account_save_button.setVisible(not unified)
+        self.account_help_text.setText('Email, пароль, защита входа и устройства управляются в личном кабинете Cloud Storage.' if unified else 'Логин и пароль сохраняются в защищённом хранилище Windows.')
+        self.account_username.setEnabled(not unified)
+        self.account_current_password.setEnabled(not unified)
+        self.account_save_button.setEnabled(not unified)
+        if unified:
+            self.account_current_password.clear()
+            self.account_new_password.clear()
+            self.account_repeat_password.clear()
+            self.account_new_password.setEnabled(False)
+            self.account_repeat_password.setEnabled(False)
         self.account_refresh_button.setEnabled(False)
         self.account_status.setText("Получаем данные аккаунта…")
 
@@ -1474,7 +1496,7 @@ class ClientWindow(QMainWindow):
             quota = account.get('quota_bytes')
             quota_text = f" · Лимит: {quota / 1024**3:g} ГБ" if quota else ''
             access = '\n'.join(f'{item.server_name} · @{item.username}' for item in self.store.list_profiles() if item.username and DeviceTokenVault(self.store.data_directory, item.profile_id).load())
-            self.account_status.setText(f"Аккаунт активен · Роль: {role}{quota_text}\nВаши сохранённые серверы:\n{access}")
+            self.account_status.setText(f"Аккаунт активен · Роль: {role}{quota_text}\nВаши сохранённые серверы:\n{access}" + ('\nЕдиный аккаунт: пароль, email и устройства управляются на сайте Cloud Storage.' if unified else ''))
             self.home_page.account.setText(f'@{username}{quota_text}')
 
         def failed(message: str) -> None:
@@ -1484,6 +1506,10 @@ class ClientWindow(QMainWindow):
         self._start_task(lambda: self._account_api().account(), loaded, failed)
 
     def save_account_credentials(self) -> None:
+        if self.token and self.token.startswith('csi_'):
+            from cloud_storage.client.identity import IDENTITY_ORIGIN
+            QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN+'/account/#view=account'))
+            return
         username = self.account_username.text().strip().casefold()
         new_password = self.account_new_password.text()
         repeated = self.account_repeat_password.text()
@@ -1548,7 +1574,14 @@ class ClientWindow(QMainWindow):
                 candidate.close()
         self._start_task(update_credentials, changed, failed)
 
+    def open_identity_account(self) -> None:
+        from cloud_storage.client.identity import IDENTITY_ORIGIN
+        QDesktopServices.openUrl(QUrl(IDENTITY_ORIGIN + '/account/#view=account'))
+
     def _begin_new_password(self) -> None:
+        if self.token and self.token.startswith('csi_'):
+            self.save_account_credentials()
+            return
         self.account_new_password.setEnabled(True)
         self.account_repeat_password.setEnabled(True)
         self.account_new_password.clear()

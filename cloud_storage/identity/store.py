@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS members(
  server TEXT NOT NULL,account TEXT NOT NULL,quota INTEGER NOT NULL,permission TEXT NOT NULL,
  enabled INTEGER NOT NULL DEFAULT 1,version INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(server,account));
+CREATE TABLE IF NOT EXISTS migrations(
+ server TEXT NOT NULL,account TEXT NOT NULL,local_user TEXT NOT NULL,
+ PRIMARY KEY(server,account),UNIQUE(server,local_user));
 CREATE TABLE IF NOT EXISTS invitations(
  hash TEXT PRIMARY KEY,server TEXT NOT NULL,email TEXT NOT NULL,quota INTEGER NOT NULL,
  permission TEXT NOT NULL,expires INTEGER NOT NULL,consumed INTEGER NOT NULL DEFAULT 0);
@@ -85,10 +88,10 @@ class Store:
 
     def limit(self, key, count=10, seconds=300):
         with self.db() as db:
-            db.execute("DELETE FROM attempts WHERE start<?", (now() - seconds,))
+            db.execute("DELETE FROM attempts WHERE start<?", (now() - 86400,))
             db.execute(
-                "INSERT INTO attempts VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET count=count+1",
-                (key, now()),
+                "INSERT INTO attempts VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET start=CASE WHEN start<=? THEN ? ELSE start END,count=CASE WHEN start<=? THEN 1 ELSE count+1 END",
+                (key, now(), now()-seconds, now(), now()-seconds),
             )
             return (
                 db.execute("SELECT count FROM attempts WHERE key=?", (key,)).fetchone()[0] <= count

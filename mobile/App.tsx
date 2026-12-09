@@ -273,6 +273,7 @@ function MainApp() {
 
   const unlockInternet = async (password: string) => {
     if (!connection || !api) throw new Error('Подключение не найдено.');
+    if (deviceToken.startsWith('csi_')) throw new Error('Войдите в единый аккаунт через браузер.');
     const session = await api.createRemoteSession(connection.username, password);
     await saveRemoteSession(session.session_token);
     setRemoteSession(session.session_token);
@@ -852,6 +853,7 @@ function MainApp() {
       {tab === 'settings' ? (
         <SettingsScreen
           profile={connection}
+          unified={deviceToken.startsWith('csi_')}
           spaces={spaces}
           photoBackup={photoBackup}
           photoBusy={photoBusy}

@@ -12,9 +12,14 @@
     {
       "binding": "STORAGE_SERVER",
       "service": "cloud-storage"
+    },
+    {
+      "binding": "IDENTITY",
+      "service": "cloud-storage-identity-v2"
     }
   ],
   "vars": {
-    "TURNSTILE_SITE_KEY": "0x4AAAAAAGfb0KctKn5ap0B1"
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGfb0KctKn5ap0B1",
+    "IDENTITY_STORAGE_ORIGINS": "https://cloud-storage.prosto-v-odin1.workers.dev"
   }
 }

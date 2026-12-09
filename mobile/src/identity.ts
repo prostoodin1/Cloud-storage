@@ -53,10 +53,13 @@ export async function identityLogin(): Promise<IdentityServer[]> {
 export async function identityConnect(server: IdentityServer, legacy?: {username:string;password:string}): Promise<{profile:ConnectionProfile;result:PairingResult}> {
   const grant=await request('/v2/servers/'+encodeURIComponent(server.id)+'/ticket',{});
   if(grant.server_url!==server.url)throw Error('Адрес сервера изменился. Обновите список.');
-  const token='csi_'+grant.ticket;
+  let token='csi_'+grant.ticket;
   if(legacy){
     const linked=await fetch(server.url+'/v1/identity/link-legacy',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket:token,...legacy})});
     if(!linked.ok){const error=await linked.json();throw Error(error.detail||'Не удалось связать старый аккаунт');}
+    const updated=await request('/v2/servers/'+encodeURIComponent(server.id)+'/ticket',{});
+    if(updated.server_url!==server.url)throw Error('Адрес сервера изменился. Обновите список.');
+    token='csi_'+updated.ticket;
   }
   const response=await fetch(server.url+'/v1/auth/identity-session',{headers:{Authorization:'Bearer '+token},redirect:'error'});
   const data:{device:DeviceRecord;detail?:string}=await response.json();
@@ -66,12 +69,12 @@ export async function identityConnect(server: IdentityServer, legacy?: {username
     username:device.username,deviceId:device.id,deviceName:'Android',deviceStatus:device.status},
     result:{device,device_token:token,message:'Вы вошли'}};
 }
-export async function refreshIdentityTicket(value: string, serverUrl: string): Promise<string> {
+export async function refreshIdentityTicket(value: string, serverUrl: string, force=false): Promise<string> {
   if(!value.startsWith('csi_'))return value;
   const raw=(value.slice(4).split('.')[0]??'').replace(/-/g,'+').replace(/_/g,'/');
   const claims=JSON.parse(atob(raw.padEnd(Math.ceil(raw.length/4)*4,'=')));
   if(claims.iss!==IDENTITY_ORIGIN)throw Error('Неизвестная служба входа');
-  if(Date.now()<claims.exp*1000-60000)return value;
+  if(!force&&Date.now()<claims.exp*1000-60000)return value;
   const grant=await request('/v2/servers/'+encodeURIComponent(claims.aud)+'/ticket',{});
   if(grant.server_url.replace(/\/$/,'')!==serverUrl.replace(/\/$/,''))throw Error('Обновите подключение к серверу');
   return 'csi_'+grant.ticket;

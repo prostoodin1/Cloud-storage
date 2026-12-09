@@ -494,6 +494,12 @@ class ClientApi:
                 if response.will_close:
                     self.close()
                 if response.status >= 400:
+                    if response.status == 403 and attempt == 0 and method == 'GET' and self.token and self.token.startswith('csi_'):
+                        from cloud_storage.client.identity import refreshed_ticket
+                        from cloud_storage.client.settings import default_client_data_directory
+                        self.token = refreshed_ticket(default_client_data_directory(), self.token, self.server_url, force=True)
+                        request_headers['Authorization'] = 'Bearer '+self.token
+                        continue
                     self._raise_api_error(response.status, content, response.getheader("Retry-After"))
                 return json.loads(content.decode("utf-8")) if content else None
             except ClientApiError:

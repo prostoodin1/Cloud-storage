@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { IDENTITY_ORIGIN } from '../identity';
 import { documentsStatus, openDocuments, type DocumentsStatus } from '../documents';
 
 import { Button, Card, Field, Notice, Screen, Title } from '../components/Ui';
@@ -38,6 +39,7 @@ function SettingSwitch({
 
 export function SettingsScreen({
   profile,
+  unified = false,
   spaces,
   photoBackup,
   photoBusy,
@@ -50,6 +52,7 @@ export function SettingsScreen({
   onSelectServer,
 }: {
   profile: ConnectionProfile;
+  unified?: boolean;
   spaces: SpaceRecord[];
   photoBackup: PhotoBackupSettings;
   photoBusy: boolean;
@@ -200,20 +203,23 @@ export function SettingsScreen({
       </Card>
 
       <Notice tone="green">
-        Пароль не хранится. Токен устройства и 24-часовая интернет-сессия лежат в защищённом
-        системном хранилище телефона.
+        {unified ? 'Пароль не хранится. Данные входа защищены системным хранилищем телефона.' : 'Пароль не хранится. Токен устройства и 24-часовая интернет-сессия лежат в защищённом системном хранилище телефона.'}
       </Notice>
-      <Card>
+      {unified ? <Card>
+        <Text style={styles.section}>Единый аккаунт</Text>
+        <Text style={styles.muted}>Email, пароль, защита входа и список устройств доступны в личном кабинете.</Text>
+        <Button title="Открыть личный кабинет" onPress={() => { void Linking.openURL(IDENTITY_ORIGIN + '/account/#view=account'); }} />
+      </Card> : <Card>
         <Text style={styles.section}>Интернет-сессия</Text>
         <Text style={styles.muted}>
           Можно удалить только временную zrok-сессию и оставить телефон подтверждённым.
         </Text>
         <Button title="Заблокировать интернет-сессию" onPress={onLockInternet} secondary />
-      </Card>
+      </Card>}
       <Card>
         <Text style={styles.section}>Отключение</Text>
         <Text style={styles.muted}>
-          После удаления локального токена снова потребуются вход и подтверждение в Server Manager.
+          {unified ? 'Подключение будет удалено с телефона. Сервер можно снова выбрать в едином аккаунте.' : 'После удаления локального токена снова потребуются вход и подтверждение в Server Manager.'}
         </Text>
         <Button title="Забыть сервер на телефоне" onPress={onForget} danger />
       </Card>

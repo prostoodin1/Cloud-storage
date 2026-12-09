@@ -56,7 +56,7 @@ def configured_app(directory: Path):
         message["From"] = os.environ["CS_IDENTITY_SMTP_FROM"]
         message["To"] = email
         message["Subject"] = "Cloud Storage: " + (
-            "подтвердите email" if purpose == "verify" else "восстановление пароля"
+            {'verify':'подтвердите email','email':'подтвердите новый email','bootstrap':'завершите настройку аккаунта'}.get(purpose,'восстановление пароля')
         )
         message.set_content(
             "Откройте ссылку в Cloud Storage:\n"
@@ -135,6 +135,7 @@ def main():
     parser.add_argument("--data-directory", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8775)
     parser.add_argument("--backup", type=Path)
+    parser.add_argument('--bootstrap-owner', help='Send a one-use first-account setup email from the local operator console')
     parser.add_argument('--configure-secrets', action='store_true', help='Read secrets without echo and protect with Windows DPAPI')
     parser.add_argument(
         "--config", type=Path, help="Private JSON file containing CS_IDENTITY_* settings"
@@ -144,15 +145,15 @@ def main():
         if os.name != 'nt' or not args.config:
             raise ValueError('Use --config with --configure-secrets on the Windows identity host')
         import win32crypt
-        values = {
-            'CS_IDENTITY_SMTP_PASSWORD': getpass.getpass('SMTP app password (hidden): '),
-            'CS_IDENTITY_TURNSTILE_SECRET': getpass.getpass('Turnstile secret (hidden): '),
-        }
-        if not all(values.values()):
+        secret_file = args.config.with_suffix('.secrets.bin')
+        values = json.loads(win32crypt.CryptUnprotectData(secret_file.read_bytes(), None, None, None, 0)[1]) if secret_file.exists() else {}
+        values['CS_IDENTITY_SMTP_PASSWORD'] = getpass.getpass('SMTP app password (hidden): ')
+        if not values.get('CS_IDENTITY_TURNSTILE_SECRET'):
+            values['CS_IDENTITY_TURNSTILE_SECRET'] = getpass.getpass('Turnstile secret (hidden): ')
+        if not all(values.get(key) for key in ['CS_IDENTITY_SMTP_PASSWORD','CS_IDENTITY_TURNSTILE_SECRET']):
             raise ValueError('Configuration cancelled: both secrets are required')
         protected = win32crypt.CryptProtectData(json.dumps(values).encode(), 'Cloud Storage identity secrets', None, None, None, 0)
         payload = protected[1] if isinstance(protected, tuple) else protected
-        secret_file = args.config.with_suffix('.secrets.bin')
         temporary = secret_file.with_suffix('.tmp')
         temporary.write_bytes(payload)
         os.replace(temporary, secret_file)
@@ -191,8 +192,14 @@ def main():
             if key not in {'CS_IDENTITY_SMTP_PASSWORD','CS_IDENTITY_TURNSTILE_SECRET'} or not isinstance(value, str):
                 raise ValueError('Invalid secret configuration')
             os.environ[key] = value
+    app = configured_app(args.data_directory)
+    if args.bootstrap_owner:
+        from cloud_storage.identity.bootstrap import invite_owner
+        sent = invite_owner(app,args.bootstrap_owner)
+        print('Owner setup email sent. No password or setup token printed.' if sent else 'Owner account is already configured. No changes made.')
+        return
     uvicorn.run(
-        configured_app(args.data_directory),
+        app,
         host="127.0.0.1",
         port=args.port,
         proxy_headers=False,

@@ -82,6 +82,7 @@ export class CloudApi {
     route: string,
     init: RequestInit = {},
     authenticated = true,
+    renewed = false,
   ): Promise<T> {
     if (authenticated && this.deviceToken.startsWith('csi_')) this.deviceToken = await refreshIdentityTicket(this.deviceToken, this.serverUrl);
     const controller = new AbortController();
@@ -97,6 +98,10 @@ export class CloudApi {
         },
         signal: controller.signal,
       });
+      if (response.status===403 && !renewed && (!init.method||init.method==='GET') && this.deviceToken.startsWith('csi_')) {
+        this.deviceToken=await refreshIdentityTicket(this.deviceToken,this.serverUrl,true);
+        return this.request<T>(route,init,authenticated,true);
+      }
       const text = await response.text();
       const payload = text ? (JSON.parse(text) as T | { detail?: string }) : ({} as T);
       if (!response.ok) {

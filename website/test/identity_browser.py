@@ -3,9 +3,11 @@
 No production email, no real CAPTCHA solving, no production accounts or files.
 """
 import socket
+import hashlib
 import tempfile
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 
 import uvicorn
@@ -14,6 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 from cloud_storage.identity.app import IdentityConfig, create_app
 from cloud_storage.identity.crypto import totp
 from cloud_storage.identity.store import now
+from cloud_storage.identity.store import digest
 
 
 def main():
@@ -58,6 +61,70 @@ def main():
                 page.fill('#mfa-code',totp(secret,now()//30))
                 page.click('#mfa-form button')
                 expect(page.locator('#recovery-codes')).to_contain_text('Сохраните коды')
+                # UI gateway fixture uses the actual Core response shape; signed
+                # authorization and filesystem bytes are tested in test_identity.
+                with app.state.store.db() as db:
+                    uid=db.execute('SELECT id FROM accounts').fetchone()[0]
+                    db.execute('INSERT INTO servers VALUES(?,?,?,?,?,?,1,1)',('fixture-server',uid,'Тестовое хранилище','https://storage.example',digest('fixture-secret'),now()))
+                    db.execute('INSERT INTO members VALUES(?,?,?,?,1,0)',('fixture-server',uid,3*1024**3,'write'))
+                entries=[{'name':'Documents','type':'directory'}]
+                received=[]
+                def storage(route):
+                    url=urlsplit(route.request.url)
+                    path=url.path.split('/v2/storage/fixture-server/')[-1]
+                    method=route.request.method
+                    body={}
+                    if path=='spaces':
+                        body=[{'id':'personal','name':'Мои файлы','quota_bytes':3*1024**3,'used_bytes':64,'can_upload':True,'can_modify':True,'can_delete':True}]
+                    elif path.endswith('/entries'):
+                        directory=parse_qs(url.query).get('directory',[''])[0]
+                        body=entries if not directory else []
+                    elif path.endswith('/directories'):
+                        payload=route.request.post_data_json
+                        assert payload['logical_path']=='NewFolder'
+                        entries.append({'name':'NewFolder','type':'directory'})
+                    elif path.endswith('/uploads'):
+                        payload=route.request.post_data_json
+                        received.append(payload)
+                        body={'id':'fixture-upload','received_bytes':0,'max_chunk_bytes':8388608}
+                    elif path=='uploads/fixture-upload' and method=='PATCH':
+                        body={'received_bytes':64}
+                    elif path=='uploads/fixture-upload/complete':
+                        entries.append({'name':'sample.bin','type':'file'})
+                        body={'sha256':hashlib.sha256(b'a'*64).hexdigest()}
+                    elif path.endswith('/moves'):
+                        payload=route.request.post_data_json
+                        assert payload['source_path']=='sample.bin'
+                        next(row for row in entries if row['name']=='sample.bin')['name']=payload['destination_path']
+                    elif path.endswith('/files/renamed.bin') and method=='DELETE':
+                        entries[:]=[row for row in entries if row['name']!='renamed.bin']
+                    else:
+                        raise AssertionError((method,path))
+                    route.fulfill(json=body)
+                page.route(origin+'/v2/storage/fixture-server/**',storage)
+                page.click('#home')
+                page.get_by_role('button',name='Открыть файлы',exact=True).click()
+                page.locator('#entries').get_by_role('button',name='Открыть',exact=True).click()
+                expect(page.locator('#path')).to_have_text('/Documents')
+                page.click('#up')
+                page.once('dialog',lambda dialog:dialog.accept('NewFolder'))
+                page.click('#new-folder')
+                expect(page.locator('#entries')).to_contain_text('NewFolder')
+                file=Path(folder)/'sample.bin'
+                file.write_bytes(b'a'*64)
+                page.locator('#upload').set_input_files(file)
+                expect(page.locator('#entries')).to_contain_text('sample.bin')
+                assert received[0]['size_bytes']==64
+                assert received[0]['sha256']==hashlib.sha256(b'a'*64).hexdigest()
+                row=page.locator('#entries>div').filter(has_text='sample.bin')
+                page.once('dialog',lambda dialog:dialog.accept('renamed.bin'))
+                row.get_by_role('button',name='Переименовать').click()
+                expect(page.locator('#entries')).to_contain_text('renamed.bin')
+                row=page.locator('#entries>div').filter(has_text='renamed.bin')
+                page.once('dialog',lambda dialog:dialog.accept())
+                row.get_by_role('button',name='Удалить').click()
+                expect(page.locator('#entries')).not_to_contain_text('renamed.bin')
+                page.screenshot(path=str(output/'files.png'),full_page=True)
                 page.click('#home')
                 page.set_viewport_size({'width':390,'height':844})
                 page.screenshot(path=str(output/'mobile.png'),full_page=True)

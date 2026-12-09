@@ -93,7 +93,7 @@ class IdentityBridge:
             return
         try:
             body = json.dumps(
-                {"ready": bool(self.runtime.storage.storage_readiness()["ready"])}
+                {"ready": self.storage_ready()}
             ).encode()
             import http.client
             from urllib.parse import urlsplit
@@ -148,7 +148,7 @@ class IdentityBridge:
             )
             if (
                 body["permission"] not in {"read", "write"}
-                or not 1024**3 <= body["quota"] <= 10240 * 1024**3
+                or not 1024**3 <= body["quota"] <= 2**63-1
             ):
                 raise ValueError("Invalid permissions")
         except Exception as exc:
@@ -168,6 +168,8 @@ class IdentityBridge:
                 raise HTTPException(403, "Доступ к серверу изменён или отозван")
             permission = member["permission"] if member else body["permission"]
             request.state.identity_permission = permission
+            if request.method == 'PATCH' and request.url.path == '/v1/account':
+                raise HTTPException(403, 'Email и пароль единого аккаунта меняются в личном кабинете Cloud Storage')
             quota = min(member["quota"], body["quota"]) if member else body["quota"]
             if permission == "read" and request.method not in {"GET", "HEAD"}:
                 raise HTTPException(403, "Доступ только для чтения")
@@ -224,10 +226,42 @@ class IdentityBridge:
     def link_legacy(self, subject, username, password):
         """Called only after both a valid identity ticket and old password proof."""
         user = self.runtime.repository.authenticate_user_password(username, password)
-        with self.lock, self.runtime.database.transaction() as db:
-            if db.execute(
-                "SELECT 1 FROM identity_accounts WHERE subject=? OR user_id=?", (subject, user.id)
-            ).fetchone():
+        with self.lock:
+            with self.runtime.database.connection() as db:
+                existing=db.execute('SELECT * FROM identity_accounts WHERE subject=? OR user_id=?',(subject,user.id)).fetchone()
+            if existing and (existing['subject']!=subject or existing['user_id']!=user.id):
                 raise HTTPException(409, "Аккаунт уже связан. Автоматическое объединение запрещено")
-            db.execute("INSERT INTO identity_accounts VALUES(?,?)", (subject, user.id))
+            grant=self.report_migration(subject,user.id,user.quota_bytes)
+            with self.runtime.database.transaction() as db:
+                db.execute('INSERT OR IGNORE INTO identity_accounts VALUES(?,?)',(subject,user.id))
+                db.execute('INSERT INTO identity_members VALUES(?,?,?,1,?) ON CONFLICT(subject) DO UPDATE SET quota=excluded.quota,permission=excluded.permission,enabled=1,version=excluded.version',
+                    (subject,grant['quota'],grant['permission'],grant['version']))
         return user.id
+
+    def report_migration(self, subject, user_id, quota):
+        import http.client
+        from urllib.parse import urlsplit
+        if not self.enabled:
+            raise HTTPException(503,'Сначала привяжите сервер к единому аккаунту')
+        origin=urlsplit(self.issuer)
+        connection=http.client.HTTPSConnection(origin.hostname,origin.port,timeout=10)
+        try:
+            connection.request('POST','/v2/servers/'+self.server+'/migrations',
+                body=json.dumps({'account':subject,'local_user':user_id,'quota_bytes':quota}).encode(),
+                headers={'Authorization':'Bearer '+self.secret,'Content-Type':'application/json'})
+            response=connection.getresponse();data=json.loads(response.read(16384))
+            if response.status!=200:
+                raise HTTPException(response.status,data.get('detail','Не удалось подтвердить перенос аккаунта'))
+            if not isinstance(data, dict) or not isinstance(data.get('quota'), int) or data['quota'] < 1 or data.get('permission') not in {'read', 'write'} or not isinstance(data.get('version'), int):
+                raise ValueError('Invalid migration grant')
+            return data
+        except (OSError, ValueError, http.client.HTTPException):
+            raise HTTPException(503,'Служба аккаунтов недоступна. Прежний аккаунт не изменён') from None
+        finally:
+            connection.close()
+
+    def storage_ready(self):
+        state=self.runtime.storage.storage_readiness()
+        if self.storage_root:
+            return any(row['id']==self.storage_root and row['ready'] for row in state['roots'])
+        return bool(state['ready'])

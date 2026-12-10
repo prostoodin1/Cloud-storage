@@ -120,6 +120,13 @@ class ServerController:
                 "network": self.network_cached(),
             }
         settings, _, port, mail = self.profile()
+        mesh_policy = None
+        if settings.mesh_config:
+            policy = json.loads(settings.mesh_config.read_text(encoding="utf-8"))
+            mesh_policy = {
+                key: policy.get(key)
+                for key in ["help_network", "relay_bytes_per_second", "relay_daily_bytes"]
+            }
         try:
             value = self.request("/status")
         except (OSError, ValueError, ConnectionError):
@@ -138,6 +145,7 @@ class ServerController:
             mail_configured=bool(mail or os.environ.get("SMTP_HOST")),
             mail_config=str(mail) if mail else "",
             network=self.network_cached(),
+            mesh_policy=mesh_policy,
         )
         volumes = []
         for root in settings.storage_directories or (settings.directory,):
@@ -255,6 +263,29 @@ class ServerController:
     def storage(self, path, remove=False):
         change_storage(self.config, Path(path), remove)
         self.event("Обновлён список каталогов хранения.")
+
+    def save_mesh(self, enabled, rate_mib, daily_gib):
+        settings, *_ = self.profile()
+        if not settings.mesh_config:
+            raise ValueError("Установка ещё не зарегистрирована в общей сети.")
+        if (
+            type(enabled) is not bool
+            or type(rate_mib) is not int
+            or not 1 <= rate_mib <= 1024
+            or type(daily_gib) is not int
+            or not 0 <= daily_gib <= 1000000
+        ):
+            raise ValueError("Укажите скорость 1–1024 МиБ/с и неотрицательный дневной лимит ГиБ.")
+        database = Database(settings.directory / ".server" / "storage.sqlite3")
+        with VolumePool(settings.directory, settings.storage_directories, database).leases():
+            value = json.loads(settings.mesh_config.read_text(encoding="utf-8"))
+            value.update(
+                help_network=enabled,
+                relay_bytes_per_second=rate_mib * 1024**2,
+                relay_daily_bytes=daily_gib * 1024**3,
+            )
+            atomic_json(settings.mesh_config, value)
+        self.event("Обновлены лимиты помощи общей сети.")
 
     def save_access(self, origin, signup, quota_gb, mail_config=None, port=None):
         settings, _, old_port, _ = self.profile()

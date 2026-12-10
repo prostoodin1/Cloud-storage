@@ -105,6 +105,12 @@ def main():
             tunnel = FreeTunnel(settings.directory, port)
             settings = replace(settings, public_url=tunnel.url)
         app = create_app(settings, mailer)
+        if settings.mesh_config:
+            if host != "127.0.0.1":
+                raise ValueError("Участник сети использует локальный HTTP на 127.0.0.1")
+            from .mesh import MeshNode
+
+            app.state.mesh_node = MeshNode(settings.mesh_config, port)
         if tunnel:
             app.state.public_tunnel = tunnel
     except (EOFError, KeyboardInterrupt):

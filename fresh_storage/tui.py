@@ -202,6 +202,7 @@ class ServerPanel(App):
         self.users_rows = []
         self.access_revision = None
         self.last_log = None
+        self.mesh_revision = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -213,6 +214,7 @@ class ServerPanel(App):
                     yield Static("Читаю состояние…", id="state", markup=False)
                     yield Static("", id="summary", markup=False)
                     yield Static("", id="home-network", markup=False)
+                    yield Static("", id="home-mesh", markup=False)
                     with Horizontal(classes="actions"):
                         yield Button("Настроить", id="setup")
                         yield Button("Запустить", id="start", variant="primary")
@@ -262,6 +264,15 @@ class ServerPanel(App):
                         markup=False,
                     )
                     yield Button("Изменить доступ выбранного", id="user-access")
+                    yield Static("Помощь общей сети (экспериментально)", classes="title")
+                    yield Checkbox(
+                        "Помогать передавать зашифрованные данные", id="mesh-help", value=True
+                    )
+                    yield Label("Общая скорость ретрансляции в МиБ/с")
+                    yield Input(value="2", id="mesh-rate", type="integer")
+                    yield Label("Дневной трафик ретрансляции в ГиБ; 0 — не передавать")
+                    yield Input(value="1", id="mesh-daily", type="integer")
+                    yield Button("Сохранить помощь сети", id="save-mesh")
             with TabPane("Журнал", id="journal"):
                 yield Static("Последние события и сообщения сервера", classes="title")
                 yield Log(id="events", auto_scroll=True, max_lines=250)
@@ -311,6 +322,12 @@ class ServerPanel(App):
                 else "Выберите папки на своих дисках. Учётные данные других установок не используются."
             )
             network = value.get("network", {})
+            mesh = value.get("mesh")
+            self.query_one("#home-mesh", Static).update(
+                f"Общая сеть: {'подключён' if mesh['status'] == 'connected' else 'ожидаю узлы'} · связей {len(mesh['relays'])} · обслуживаю {len(mesh['served_nodes'])} узлов\nПомощь сети: {human_size(mesh['relay_bytes_today'])} / {human_size(mesh['relay_daily_limit'])} за день · предел {human_size(mesh['relay_bytes_per_second'])}/с"
+                if mesh
+                else ""
+            )
             relay = value.get("public_tunnel")
             self.query_one("#home-network", Static).update(
                 (relay["detail"] + "\n" + relay["limits"])
@@ -324,6 +341,17 @@ class ServerPanel(App):
                 + ("\nПроверено: " + network["checked_at"] if network.get("checked_at") else "")
             )
             settings_locked = state in {"running", "starting", "stopping"}
+            policy = value.get("mesh_policy")
+            revision = tuple(policy.values()) if policy else None
+            if policy and revision != self.mesh_revision:
+                self.query_one("#mesh-help", Checkbox).value = policy["help_network"]
+                self.query_one("#mesh-rate", Input).value = str(
+                    policy["relay_bytes_per_second"] // 1024**2
+                )
+                self.query_one("#mesh-daily", Input).value = str(
+                    policy["relay_daily_bytes"] // 1024**3
+                )
+                self.mesh_revision = revision
             for ident, disabled in {
                 "setup": configured or self.busy,
                 "start": not configured or active or self.busy,
@@ -334,6 +362,7 @@ class ServerPanel(App):
                 "save-access": not configured or settings_locked or self.busy,
                 "user-access": state != "running" or self.busy,
                 "diagnose": self.checking_network,
+                "save-mesh": not policy or settings_locked or self.busy,
             }.items():
                 self.query_one("#" + ident, Button).disabled = disabled
             table = self.query_one("#transfers", DataTable)
@@ -511,6 +540,18 @@ class ServerPanel(App):
             self.perform(
                 lambda: self.controller.save_access(origin, signup, quota, mail, port),
                 "Настройки сохранены. Изменение адреса само по себе не публикует сервер.",
+            )
+        elif ident == "save-mesh":
+            try:
+                rate = int(self.query_one("#mesh-rate", Input).value)
+                daily = int(self.query_one("#mesh-daily", Input).value)
+            except ValueError:
+                self.message("Укажите целые числа для скорости и дневного трафика.")
+                return
+            enabled = self.query_one("#mesh-help", Checkbox).value
+            self.perform(
+                lambda: self.controller.save_mesh(enabled, rate, daily),
+                "Лимиты помощи сети сохранены. Применятся при запуске.",
             )
         elif ident == "user-access":
             index = self.query_one("#users", DataTable).cursor_row

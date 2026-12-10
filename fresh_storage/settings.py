@@ -15,6 +15,7 @@ class Settings:
     session_days: int = 30
     receive_timeout: float = 60
     storage_directories: tuple[Path, ...] = ()
+    mesh_config: Path | None = None
 
     def __post_init__(self):
         value = urlsplit(self.public_url)

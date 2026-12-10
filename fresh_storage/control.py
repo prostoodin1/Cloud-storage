@@ -139,6 +139,9 @@ class LocalControl:
             "used": used,
             "url": self.settings.origin,
             "name": self.settings.name,
+            "mesh": self.app.state.mesh_node.snapshot()
+            if hasattr(self.app.state, "mesh_node")
+            else None,
             "public_tunnel": self.app.state.public_tunnel.snapshot()
             if hasattr(self.app.state, "public_tunnel")
             else None,

@@ -37,6 +37,9 @@ def load_profile(path):
         signup=value.get("signup", True),
         quota_bytes=value.get("quota_bytes"),
         storage_directories=volumes,
+        mesh_config=path_from(value["mesh_config"], path.parent)
+        if value.get("mesh_config")
+        else None,
     )
     port = value.get("port", 8800)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:

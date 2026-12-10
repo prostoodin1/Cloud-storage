@@ -33,4 +33,8 @@ if __name__ == "__main__":
     if args.config:
         settings, _, _, _ = load_profile(args.config)
     app = create_app(settings, FileMailbox(args.directory.parent / "mailbox.json"))
+    if settings.mesh_config:
+        from fresh_storage.mesh import MeshNode
+
+        app.state.mesh_node = MeshNode(settings.mesh_config, args.port)
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False, log_level="error")

@@ -84,16 +84,23 @@ def create_app(settings, mailer):
         with files.pool.leases():
             await asyncio.to_thread(files.recover)
             factory = getattr(app.state, "control_factory", None)
-            control = factory() if factory else None
-            cleaner = asyncio.create_task(maintenance())
+            mesh = getattr(app.state, "mesh_node", None)
+            control, cleaner = None, None
             try:
+                if mesh:
+                    await mesh.start()
+                control = factory() if factory else None
+                cleaner = asyncio.create_task(maintenance())
                 yield
             finally:
-                cleaner.cancel()
-                with suppress(asyncio.CancelledError):
-                    await cleaner
+                if cleaner:
+                    cleaner.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await cleaner
                 if control:
                     await asyncio.to_thread(control.close)
+                if mesh:
+                    await mesh.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db, app.state.files, app.state.accounts = db, files, accounts

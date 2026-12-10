@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 let csrf = '', parent = null, generation = 0, registering = false, sharing = null, sessionGeneration = 0;
 const jobs = new Map();
 let localJob = 0;
+let uploadChunkBytes = 8 * 1024 ** 2;
 const size = n => n < 1024 ? `${n} Б` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} КБ` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} МБ` : `${(n / 1024 ** 3).toFixed(2)} ГБ`;
 function loseSession() {
   csrf = ''; parent = null; generation++; sessionGeneration++;
@@ -72,6 +73,7 @@ $('reset-form').onsubmit = run(async e => {
 });
 async function enter() {
   const me = await api('/me'); csrf = me.csrf;
+  uploadChunkBytes = me.upload_chunk_bytes || 8 * 1024 ** 2;
   $('welcome').hidden = true; $('drive').hidden = false; $('logout').hidden = false;
   $('identity').textContent = me.user.email;
   $('usage').textContent = `Хранится ${size(me.used)}` + (me.quota ? ` из ${size(me.quota)}` : ' · объём ограничен свободным местом сервера');
@@ -187,7 +189,7 @@ async function transfer(job) {
     let status = await api('/uploads/' + job.id); job.received = status.received;
     while (job.received < job.size && !job.paused && !job.cancelled) {
       job.controller = new AbortController(); job.message = ''; draw(job);
-      status = await api('/uploads/' + job.id, {method: 'PUT', headers: {'Upload-Offset': String(job.received)}, body: job.file.slice(job.received, job.received + 8 * 1024 ** 2), signal: job.controller.signal});
+      status = await api('/uploads/' + job.id, {method: 'PUT', headers: {'Upload-Offset': String(job.received), 'Content-Type': 'application/octet-stream'}, body: job.file.slice(job.received, job.received + uploadChunkBytes), signal: job.controller.signal});
       job.received = status.received;
     }
     if (job.paused || job.cancelled) return;

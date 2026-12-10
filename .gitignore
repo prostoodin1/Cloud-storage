@@ -15,3 +15,5 @@ server.json
 server-state/
 .cloud-storage-panel/
 
+public-test/
+.screenshots/

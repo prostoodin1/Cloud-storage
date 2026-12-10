@@ -131,7 +131,7 @@ class ServerController:
                 pass
         value.update(
             name=settings.name,
-            url=settings.origin,
+            url=value.get("url", settings.origin),
             port=port,
             signup=settings.signup,
             quota=settings.quota_bytes,
@@ -184,10 +184,15 @@ class ServerController:
                 else:
                     fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
-    def start(self):
+    def start(self, public=False):
         with self.launch_guard():
-            state = self.snapshot()["state"]
+            snapshot = self.snapshot()
+            state = snapshot["state"]
             if state in {"running", "starting", "stopping"}:
+                if public and not snapshot.get("public_tunnel"):
+                    raise RuntimeError(
+                        "Сначала остановите локальный сервер, затем нажмите «Публично»."
+                    )
                 return
             if state == "unmanaged":
                 raise RuntimeError(
@@ -214,17 +219,22 @@ class ServerController:
                         "--config",
                         str(self.config),
                         "--managed",
-                    ],
+                    ]
+                    + (["--publish-free"] if public else []),
                     stdout=stream,
                     stderr=stream,
                     **kwargs,
                 )
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + (65 if public else 12)
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise RuntimeError("Сервер не запустился. Причина записана в журнале.")
                 try:
-                    if self.request("/status")["state"] == "running":
+                    status = self.request("/status")
+                    if status["state"] == "running" and (
+                        not public
+                        or (status.get("public_tunnel") or {}).get("status") == "verified"
+                    ):
                         self.event("Фоновый сервер запущен.")
                         return
                 except (OSError, ValueError, ConnectionError):

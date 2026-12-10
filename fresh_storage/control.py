@@ -139,6 +139,9 @@ class LocalControl:
             "used": used,
             "url": self.settings.origin,
             "name": self.settings.name,
+            "public_tunnel": self.app.state.public_tunnel.snapshot()
+            if hasattr(self.app.state, "public_tunnel")
+            else None,
         }
 
     def close(self):

@@ -154,9 +154,9 @@ class ServerPanel(App):
         ("q", "quit", "Закрыть панель"),
     ]
     CSS = """
-    Screen { background: #101510; color: #edf5e6; }
-    Header { background: #26351d; }
-    Footer { background: #26351d; }
+    Screen { background: #000000; color: #edf5e6; }
+    Header { background: #000000; }
+    Footer { background: #000000; }
     TabbedContent { height: 1fr; }
     TabPane { padding: 1 2; }
     .title { color: #bdf05b; text-style: bold; margin-bottom: 1; }
@@ -171,8 +171,8 @@ class ServerPanel(App):
     #users { height: 10; }
     #events { height: 1fr; }
     Confirm, Setup { align: center middle; background: #000000aa; }
-    #confirm-box { width: 76; height: auto; max-height: 80%; padding: 2; background: #20301a; border: round #bcf065; }
-    #setup-box { width: 90; max-width: 95%; height: 95%; padding: 1 2; background: #182216; border: round #bcf065; }
+    #confirm-box { width: 76; height: auto; max-height: 80%; padding: 2; background: #000000; border: round #bcf065; }
+    #setup-box { width: 90; max-width: 95%; height: 95%; padding: 1 2; background: #000000; border: round #bcf065; }
     #setup-roots { height: 5; margin-bottom: 1; }
     #setup-fields { height: 1fr; }
     #setup-error { color: #ffb4a9; }
@@ -185,9 +185,9 @@ class ServerPanel(App):
                 name="cloud-storage",
                 primary="#bdf05b",
                 secondary="#789d5f",
-                background="#101510",
-                surface="#1a2417",
-                panel="#202e1a",
+                background="#000000",
+                surface="#000000",
+                panel="#000000",
                 foreground="#edf5e6",
                 dark=True,
             )
@@ -216,6 +216,7 @@ class ServerPanel(App):
                     with Horizontal(classes="actions"):
                         yield Button("Настроить", id="setup")
                         yield Button("Запустить", id="start", variant="primary")
+                        yield Button("Публично", id="publish")
                         yield Button("Остановить", id="stop", variant="warning")
                     yield Static(
                         "Закрытие этой панели не останавливает фоновый сервер.", markup=False
@@ -310,8 +311,11 @@ class ServerPanel(App):
                 else "Выберите папки на своих дисках. Учётные данные других установок не используются."
             )
             network = value.get("network", {})
+            relay = value.get("public_tunnel")
             self.query_one("#home-network", Static).update(
-                "Интернет (последняя проверка): " + network.get("title", "не проверен")
+                (relay["detail"] + "\n" + relay["limits"])
+                if relay
+                else "Интернет (последняя проверка): " + network.get("title", "не проверен")
             )
             self.query_one("#network-detail", Static).update(
                 network.get("title", "Не проверен")
@@ -323,6 +327,7 @@ class ServerPanel(App):
             for ident, disabled in {
                 "setup": configured or self.busy,
                 "start": not configured or active or self.busy,
+                "publish": not configured or active or self.busy,
                 "stop": state not in {"running", "starting"} or self.busy,
                 "add-volume": not configured or settings_locked or self.busy,
                 "remove-volume": not configured or settings_locked or self.busy,
@@ -433,6 +438,20 @@ class ServerPanel(App):
             )
         elif ident == "start":
             self.perform(self.controller.start, "Сервер запущен фоном. Панель можно закрыть.")
+        elif ident == "publish":
+            self.push_screen(
+                Confirm(
+                    "Открыть временный HTTPS через localhost.run? Файлы остаются на выбранных дисках. Адрес меняется, пропускная способность общая. Посредник завершает HTTPS и может видеть передаваемые данные. При смене адреса потребуется войти заново."
+                ),
+                lambda yes: (
+                    self.perform(
+                        lambda: self.controller.start(public=True),
+                        "Публичный HTTPS проверен. Адрес показан на главной.",
+                    )
+                    if yes
+                    else None
+                ),
+            )
         elif ident == "stop":
             self.push_screen(
                 Confirm(

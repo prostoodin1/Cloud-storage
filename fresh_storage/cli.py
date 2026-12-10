@@ -24,6 +24,9 @@ def main():
         "--tui", action="store_true", help="Открыть терминальную панель управления"
     )
     parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--publish-free", action="store_true", help="Временный публичный HTTPS через localhost.run"
+    )
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
@@ -35,6 +38,7 @@ def main():
     parser.add_argument("--ssl-cert", type=str)
     parser.add_argument("--ssl-key", type=str)
     args = parser.parse_args()
+    tunnel = None
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"
     )
@@ -88,15 +92,42 @@ def main():
             mailer.check()
             print("SMTP: подключение и авторизация работают. Письмо не отправлялось.")
             return 0
+        if args.publish_free:
+            if not args.config or host != "127.0.0.1" or args.ssl_cert or args.ssl_key:
+                raise ValueError("Бесплатный канал требует --config и локальный HTTP на 127.0.0.1")
+            import socket
+
+            from .tunnel import FreeTunnel, invalidate_sessions
+
+            with socket.socket() as probe:
+                probe.bind((host, port))
+            invalidate_sessions(settings)
+            tunnel = FreeTunnel(settings.directory, port)
+            settings = replace(settings, public_url=tunnel.url)
         app = create_app(settings, mailer)
+        if tunnel:
+            app.state.public_tunnel = tunnel
     except (EOFError, KeyboardInterrupt):
+        if tunnel:
+            tunnel.close()
+            invalidate_sessions(settings)
         logging.info("Настройка отменена")
         return 130
     except (ValueError, RuntimeError) as error:
+        if tunnel:
+            tunnel.close()
+            from .tunnel import invalidate_sessions
+
+            invalidate_sessions(settings)
         # These messages describe configuration/paths, not SMTP provider diagnostics.
         logging.error("Настройка сервера: %s", error)
         return 1
     except Exception:
+        if tunnel:
+            tunnel.close()
+            from .tunnel import invalidate_sessions
+
+            invalidate_sessions(settings)
         logging.error(
             "Не удалось подготовить сервер. Проверьте каталог хранения и SMTP-конфигурацию; секреты не выводятся."
         )
@@ -116,12 +147,21 @@ def main():
         timeout_keep_alive=10,
         timeout_graceful_shutdown=30,
     )
-    if args.managed:
+    if args.managed or tunnel:
         from .control import LocalControl
 
         server = uvicorn.Server(uvicorn.Config(app, **options))
         app.state.control_factory = lambda: LocalControl(app, server, settings)
-        server.run()
+        if tunnel:
+            tunnel.watch(server)
+        try:
+            server.run()
+        finally:
+            if tunnel:
+                tunnel.close()
+                from .tunnel import invalidate_sessions
+
+                invalidate_sessions(settings)
     else:
         uvicorn.run(app, **options)
     return 0

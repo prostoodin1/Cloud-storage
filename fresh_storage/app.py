@@ -184,6 +184,9 @@ def create_app(settings, mailer):
             "csrf": user["csrf"],
             "used": used,
             "quota": settings.quota_bytes,
+            "upload_chunk_bytes": min(settings.max_chunk_bytes, 8192)
+            if hasattr(app.state, "public_tunnel")
+            else settings.max_chunk_bytes,
         }
 
     @app.get("/api/files")

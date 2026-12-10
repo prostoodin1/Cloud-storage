@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="lab-token" content="__LAB_TOKEN__" />
+    <title>Cloud Storage · Network Lab</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark">⌁</span>
+        <div>CLOUD STORAGE<span class="brand-sub">NETWORK LAB / 01</span></div>
+      </div>
+      <div class="mode"><i></i> НАСТОЯЩИЕ ИЗОЛИРОВАННЫЕ СЕТИ</div>
+      <a class="report" href="/api/report" download
+        >Экспорт отчёта <span>↗</span></a
+      >
+    </header>
+    <main>
+      <aside class="controls">
+        <div class="eyebrow">ПОЛИГОН СОЕДИНЕНИЙ</div>
+        <h1>Много устройств.<br /><em>Разные сети.</em></h1>
+        <p class="intro">
+          Проверяем Cloud Storage через отдельные маршрутизаторы, NAT и сетевые
+          фильтры.
+        </p>
+        <label for="device-count">Устройств в частных сетях</label
+        ><select id="device-count">
+          <option value="12">12 устройств</option>
+          <option value="24" selected>24 устройства</option>
+          <option value="48">48 устройств</option>
+          <option value="64">64 устройства</option>
+        </select>
+        <p class="hint">Плюс 2 независимых посредника</p>
+        <button id="start" class="primary">
+          Запустить стенд <span>→</span></button
+        ><button id="stop" class="secondary" disabled>Остановить</button>
+        <div id="environment" class="environment">Проверяю Linux-среду…</div>
+        <div class="divider"></div>
+        <div class="eyebrow">ПРОВЕРКА ПЕРЕДАЧИ</div>
+        <label for="file-size">Синтетический файл</label
+        ><select id="file-size">
+          <option value="1">1 МиБ · быстрая проверка</option>
+          <option value="16" selected>16 МиБ</option>
+          <option value="64">64 МиБ</option>
+          <option value="128">128 МиБ</option>
+          <option value="256">256 МиБ</option>
+          <option value="512">512 МиБ</option>
+        </select>
+        <button id="transfer" class="primary" disabled>
+          Передать выбранному</button
+        ><button id="batch" class="secondary" disabled>
+          Передать всем клиентам
+        </button>
+        <p class="hint">
+          Файл создаётся у владельца. Посредники передают шифротекст, клиенты
+          сверяют SHA-256.
+        </p>
+        <div class="divider"></div>
+        <div class="eyebrow">СЦЕНАРИЙ ОТКАЗА</div>
+        <button id="fail-relay" class="danger" disabled>
+          Отключить посредник A
+        </button>
+        <p class="hint">
+          Выключает настоящий сетевой интерфейс. Не имитирует успех сменой
+          цвета.
+        </p>
+        <div class="footnote">
+          Сетевые агенты, не эмуляторы Android или Windows. Внешний интернет
+          заменён отдельным виртуальным сегментом.
+        </div>
+      </aside>
+      <section class="workspace">
+        <div class="topline">
+          <div>
+            <div class="eyebrow">ЖИВАЯ ТОПОЛОГИЯ</div>
+            <h2>Карта сети <span id="run-badge">ОСТАНОВЛЕНА</span></h2>
+          </div>
+          <div class="legend">
+            <span><i class="green"></i>Онлайн</span
+            ><span><i class="gray"></i>Нет связи</span
+            ><span><i class="blue"></i>Поток данных</span>
+          </div>
+        </div>
+        <div class="metrics">
+          <div>
+            <span>УСТРОЙСТВА</span><strong id="metric-devices">—</strong
+            ><small id="metric-online">ожидают запуска</small>
+          </div>
+          <div>
+            <span>ЧАСТНЫЕ СЕТИ</span><strong>4</strong
+            ><small>NAT / CGNAT / фильтр</small>
+          </div>
+          <div>
+            <span>ИЗОЛЯЦИЯ</span><strong id="metric-isolation">—</strong
+            ><small>разных network namespaces</small>
+          </div>
+          <div>
+            <span>ПЕРЕДАНО КЛИЕНТАМ</span><strong id="metric-bytes">0 Б</strong
+            ><small id="metric-hashes">0 проверок SHA-256</small>
+          </div>
+        </div>
+        <div id="notice" role="status" aria-live="polite"></div>
+        <div class="map">
+          <svg
+            id="topology"
+            viewBox="0 0 1100 700"
+            role="img"
+            aria-label="Устройства в четырёх изолированных сетях и два посредника"
+          ></svg>
+          <div id="empty">
+            <span>⌁</span>
+            <h3>Сеть начинается здесь</h3>
+            <p>
+              Запусти стенд — появятся устройства с отдельными интерфейсами,
+              адресами и маршрутами.
+            </p>
+          </div>
+          <div id="building" hidden>
+            <span class="spinner"></span
+            ><strong id="building-text">Создаю изолированные сети…</strong
+            ><progress id="build-progress" max="1" value="0"></progress>
+          </div>
+        </div>
+        <div class="bottom">
+          <section class="activity">
+            <div class="section-title">
+              События стенда <span id="event-count">LIVE</span>
+            </div>
+            <div id="events">
+              <p class="quiet">
+                Здесь появятся реальные события запуска и передачи.
+              </p>
+            </div>
+          </section>
+          <section class="checks">
+            <div class="section-title">
+              Последние передачи <span>SHA-256</span>
+            </div>
+            <div id="results">
+              <p class="quiet">Выбери клиента на карте и начни проверку.</p>
+            </div>
+          </section>
+        </div>
+      </section>
+      <aside class="inspector">
+        <div class="eyebrow">ВЫБРАННОЕ УСТРОЙСТВО</div>
+        <div id="device-icon" class="device-icon">▣</div>
+        <h2 id="device-name">Выбери устройство</h2>
+        <p id="device-description" class="muted">Нажми на узел на карте</p>
+        <div id="device-status" class="status-pill">Ожидает запуска</div>
+        <dl id="details"></dl>
+        <div id="job-box" hidden>
+          <div class="section-title" id="job-title">Передача</div>
+          <progress id="job-progress" value="0" max="1"></progress>
+          <div id="job-meta"></div>
+        </div>
+        <button id="audit" class="secondary" disabled>Проверить маршруты</button
+        ><button id="toggle" class="secondary" disabled>
+          Выключить интерфейс
+        </button>
+        <div id="audit-results"></div>
+        <div class="divider"></div>
+        <div class="eyebrow">СЕТЕВЫЕ УСЛОВИЯ</div>
+        <label for="delay">Задержка исходящих пакетов, мс</label
+        ><input id="delay" type="number" min="0" max="500" value="20" />
+        <div class="field-row">
+          <div>
+            <label for="loss">Потери, %</label
+            ><input id="loss" type="number" min="0" max="20" value="0" />
+          </div>
+          <div>
+            <label for="rate">Канал, Мбит/с</label
+            ><input id="rate" type="number" min="1" max="1000" value="50" />
+          </div>
+        </div>
+        <button id="apply" class="secondary" disabled>
+          Применить к устройству
+        </button>
+        <div class="inspector-note">
+          <i></i>
+          <p>
+            Изоляция обеспечивается средствами Linux. Совпадение физических
+            компьютеров не означает общую LAN.
+          </p>
+        </div>
+      </aside>
+    </main>
+    <footer>
+      <span><i></i> LOCAL NETWORK LAB</span
+      ><span id="footer-info"
+        >WSL2 · network namespaces · veth · iptables · netem</span
+      ><span>Никаких изменений в сети Windows</span>
+    </footer>
+  </body>
+</html>

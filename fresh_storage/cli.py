@@ -51,5 +51,7 @@ def main():
         ssl_certfile=args.ssl_cert,
         ssl_keyfile=args.ssl_key,
         access_log=False,
+        limit_concurrency=128,
+        timeout_keep_alive=10,
     )
     return 0

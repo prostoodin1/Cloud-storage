@@ -39,6 +39,9 @@ class Files:
             self.safe(path)
         key = self.root / ".server" / "share.key"
         if not key.exists():
+            with db.connect() as connection:
+                if connection.execute("SELECT 1 FROM shares LIMIT 1").fetchone():
+                    raise RuntimeError("Missing share key; restore it from backup")
             with key.open("xb") as f:
                 f.write(os.urandom(32))
         self.safe(key)
@@ -47,8 +50,10 @@ class Files:
             raise RuntimeError("Invalid share key; restore it from backup")
         self.locks = WeakValueDictionary()
         self.slots = asyncio.Semaphore(8)
+
+    def recover(self):
         # A power loss between rename and SQLite commit must not strand an upload.
-        with db.connect() as connection:
+        with self.db.connect() as connection:
             pending = connection.execute(
                 "SELECT id,owner FROM uploads WHERE state='uploading'"
             ).fetchall()
@@ -56,6 +61,7 @@ class Files:
             stage, target = self.stage(item["id"]), self.blob(item["owner"], item["id"])
             if not stage.exists() and target.exists():
                 os.replace(target, stage)
+        self.maintain()
 
     def safe(self, path):
         if not path.resolve().is_relative_to(self.root):
@@ -93,6 +99,13 @@ class Files:
         if ident and self.entry(owner, ident, db)["kind"] != "folder":
             raise HTTPException(400, "Выберите папку")
 
+    def available(self, db, owner, parent, name):
+        if db.execute(
+            "SELECT 1 FROM uploads WHERE owner=? AND parent IS ? AND name=? COLLATE NOCASE AND state='uploading'",
+            (owner, parent, name),
+        ).fetchone():
+            raise HTTPException(409, "Имя занято незавершённой загрузкой")
+
     def listing(self, owner, parent):
         with self.db.connect() as db:
             self.parent(owner, parent, db)
@@ -116,21 +129,22 @@ class Files:
             raise HTTPException(409, "Такое имя уже занято. Выберите другое") from None
 
     def folder(self, owner, name, parent):
-        ident = uuid.uuid4().hex
+        ident, name = uuid.uuid4().hex, filename(name)
         with self.changes() as db:
             self.parent(owner, parent, db)
+            self.available(db, owner, parent, name)
             db.execute(
                 "INSERT INTO entries(id,owner,parent,name,kind,created,modified) VALUES(?,?,?,?,'folder',?,?)",
-                (ident, owner, parent, filename(name), now(), now()),
+                (ident, owner, parent, name, now(), now()),
             )
         return self.entry(owner, ident)
 
     def rename(self, owner, ident, name):
+        name = filename(name)
         with self.changes() as db:
-            self.entry(owner, ident, db)
-            db.execute(
-                "UPDATE entries SET name=?,modified=? WHERE id=?", (filename(name), now(), ident)
-            )
+            item = self.entry(owner, ident, db)
+            self.available(db, owner, item["parent"], name)
+            db.execute("UPDATE entries SET name=?,modified=? WHERE id=?", (name, now(), ident))
         return self.entry(owner, ident)
 
     def delete(self, owner, ident):
@@ -140,16 +154,56 @@ class Files:
                 "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT e.id FROM entries e JOIN tree t ON e.id=t.id WHERE e.kind='file'",
                 (ident, owner),
             ).fetchall()
+            pending = db.execute(
+                "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT u.id FROM uploads u JOIN tree t ON u.parent=t.id WHERE u.owner=?",
+                (ident, owner, owner),
+            ).fetchall()
+            db.executemany(
+                "INSERT INTO garbage(kind,owner,target) VALUES('blob',?,?)",
+                [(owner, row["id"]) for row in rows],
+            )
+            db.executemany(
+                "INSERT INTO garbage(kind,owner,target) VALUES('stage',?,?)",
+                [(owner, row["id"]) for row in pending],
+            )
             db.execute("DELETE FROM entries WHERE id=? AND owner=?", (ident, owner))
+        self.sweep()
+        return {"message": "Удалено"}
+
+    def sweep(self):
+        # A durable deletion queue survives open Windows handles and server crashes.
+        with self.db.connect() as db:
+            rows = db.execute("SELECT * FROM garbage ORDER BY id LIMIT 100").fetchall()
         for row in rows:
             try:
-                self.blob(owner, row["id"]).unlink(missing_ok=True)
-            except PermissionError:
-                pass  # An existing download may hold the file until its response closes.
-        return {"message": "Удалено"}
+                path = (
+                    self.stage(row["target"])
+                    if row["kind"] == "stage"
+                    else self.blob(row["owner"], row["target"])
+                )
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
+            with self.db.transaction() as db:
+                db.execute("DELETE FROM garbage WHERE id=?", (row["id"],))
+
+    def maintain(self):
+        with self.db.transaction() as db:
+            expired = db.execute(
+                "SELECT id,owner FROM uploads WHERE state='uploading' AND expires<=?", (now(),)
+            ).fetchall()
+            db.executemany(
+                "INSERT INTO garbage(kind,owner,target) VALUES('stage',?,?)",
+                [(row["owner"], row["id"]) for row in expired],
+            )
+            db.execute("DELETE FROM uploads WHERE expires<=?", (now(),))
+            db.execute("DELETE FROM sessions WHERE expires<=?", (now(),))
+            db.execute("DELETE FROM actions WHERE expires<=?", (now(),))
+        self.sweep()
 
     def upload(self, owner, name, parent, size, sha256):
         ident, name = uuid.uuid4().hex, filename(name)
+        self.maintain()
         with self.db.transaction() as db:
             self.parent(owner, parent, db)
             if (
@@ -237,7 +291,17 @@ class Files:
                         if not changed:
                             raise HTTPException(409, "Загрузка отменена")
                 except BaseException:
-                    f.truncate(offset)
+                    # A storage/driver error can arrive after a successful commit.
+                    # Never truncate bytes that SQLite already acknowledged.
+                    try:
+                        with self.db.connect() as db:
+                            saved = db.execute(
+                                "SELECT received FROM uploads WHERE id=?", (ident,)
+                            ).fetchone()
+                        f.truncate(saved["received"] if saved else offset)
+                    except sqlite3.Error:
+                        # Keep a possibly uncommitted tail; the next append reconciles it.
+                        pass
                     raise
             return self.status(owner, ident)
 
@@ -260,15 +324,16 @@ class Files:
                 )
             entry = ident
             target = self.blob(owner, entry)
-            with self.changes() as db:
-                self.parent(owner, item["parent"], db)
-                if not db.execute(
-                    "SELECT 1 FROM uploads WHERE id=? AND state='uploading'", (ident,)
-                ).fetchone():
-                    raise HTTPException(409, "Загрузка отменена")
-                # Copying is unnecessary: both paths live on the same storage volume.
-                os.replace(path, target)
-                try:
+            moved = False
+            try:
+                with self.changes() as db:
+                    self.parent(owner, item["parent"], db)
+                    if not db.execute(
+                        "SELECT 1 FROM uploads WHERE id=? AND state='uploading'", (ident,)
+                    ).fetchone():
+                        raise HTTPException(409, "Загрузка отменена")
+                    os.replace(path, target)
+                    moved = True
                     db.execute(
                         "INSERT INTO entries(id,owner,parent,name,kind,size,sha256,created,modified) VALUES(?,?,?,?,'file',?,?,?,?)",
                         (
@@ -285,17 +350,27 @@ class Files:
                     db.execute(
                         "UPDATE uploads SET state='complete',entry=? WHERE id=?", (entry, ident)
                     )
-                except BaseException:
-                    os.replace(target, path)
-                    raise
+            except BaseException:
+                if moved:
+                    # Check actual state: a commit may have succeeded before its acknowledgement failed.
+                    with self.db.connect() as db:
+                        committed = db.execute(
+                            "SELECT 1 FROM entries WHERE id=? AND owner=?", (entry, owner)
+                        ).fetchone()
+                    if not committed and target.exists():
+                        os.replace(target, path)
+                raise
             return self.status(owner, ident)
 
     async def cancel(self, owner, ident):
         async with self.locks.setdefault(ident, asyncio.Lock()):
             self.status(owner, ident)
             with self.db.transaction() as db:
+                db.execute(
+                    "INSERT INTO garbage(kind,owner,target) VALUES('stage',?,?)", (owner, ident)
+                )
                 db.execute("DELETE FROM uploads WHERE id=? AND owner=?", (ident, owner))
-            self.stage(ident).unlink(missing_ok=True)
+            self.sweep()
         return {"message": "Загрузка отменена"}
 
     def token(self, ident):

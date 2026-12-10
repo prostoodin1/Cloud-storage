@@ -1,19 +1,39 @@
+import asyncio
+import errno
+import sqlite3
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from starlette.requests import ClientDisconnect
 
+from . import __version__
 from .accounts import Accounts
 from .database import Database, opaque
 from .files import Files
+from .http import SecurityMiddleware
+from .storage import checked_directory, storage_lease
 
 
-class Credentials(BaseModel):
-    email: str = Field(max_length=254)
+class PasswordBody(BaseModel):
     password: SecretStr = Field(min_length=12, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def unicode_password(cls, value):
+        try:
+            value.get_secret_value().encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("Некорректный символ в пароле") from None
+        return value
+
+
+class Credentials(PasswordBody):
+    email: str = Field(max_length=254)
     remember: bool = True
 
 
@@ -25,8 +45,8 @@ class Token(BaseModel):
     token: str = Field(min_length=43, max_length=43)
 
 
-class Reset(Token):
-    password: SecretStr = Field(min_length=12, max_length=128)
+class Reset(Token, PasswordBody):
+    pass
 
 
 class Named(BaseModel):
@@ -44,53 +64,43 @@ class Share(BaseModel):
 
 
 def create_app(settings, mailer):
-    db = Database(settings.directory.resolve() / ".server" / "storage.sqlite3")
+    root = checked_directory(settings.directory)
+    db = Database(root / ".server" / "storage.sqlite3")
     files = Files(db, settings)
     accounts = Accounts(db, settings, mailer)
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    async def maintenance():
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await asyncio.to_thread(files.maintain)
+            except (OSError, sqlite3.Error):
+                # Retry on the next pass; queued paths remain durable.
+                pass
+
+    @asynccontextmanager
+    async def lifespan(app):
+        with storage_lease(root):
+            await asyncio.to_thread(files.recover)
+            cleaner = asyncio.create_task(maintenance())
+            try:
+                yield
+            finally:
+                cleaner.cancel()
+                with suppress(asyncio.CancelledError):
+                    await cleaner
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db, app.state.files, app.state.accounts = db, files, accounts
     web = Path(__file__).parent / "web"
 
-    @app.middleware("http")
-    async def protect(request, call_next):
-        if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            origin = request.headers.get("origin")
-            if (origin and origin != settings.origin) or request.headers.get(
-                "sec-fetch-site"
-            ) == "cross-site":
-                return JSONResponse({"detail": "Запрос с другого сайта запрещён"}, status_code=403)
-        limit = (
-            settings.max_chunk_bytes
-            if request.method == "PUT" and request.url.path.startswith("/api/uploads/")
-            else 16384
-        )
-        try:
-            size = int(request.headers.get("content-length", "0"))
-        except ValueError:
-            return JSONResponse({"detail": "Некорректный размер запроса"}, status_code=400)
-        if size < 0 or size > limit:
-            return JSONResponse({"detail": "Запрос слишком большой"}, status_code=413)
-        # Bound actual streamed bytes too; Content-Length is not trusted.
-        receive, received = request._receive, 0
+    app.add_middleware(SecurityMiddleware, settings=settings)
 
-        async def bounded_receive():
-            nonlocal received
-            message = await receive()
-            received += len(message.get("body", b""))
-            if received > limit:
-                raise HTTPException(413, "Запрос слишком большой")
-            return message
-
-        request._receive = bounded_receive
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Cache-Control"] = "no-store"
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    @app.exception_handler(ClientDisconnect)
+    async def disconnected(request, exc):
+        return JSONResponse(
+            {"detail": "Соединение прервано. Загрузку можно продолжить"}, status_code=499
         )
-        return response
 
     @app.exception_handler(RequestValidationError)
     async def validation(request, exc):
@@ -99,6 +109,23 @@ def create_app(settings, mailer):
                 "detail": "Проверьте поля. Пароль: от 12 до 128 символов; email должен быть корректным"
             },
             status_code=422,
+        )
+
+    @app.exception_handler(OSError)
+    async def storage_error(request, exc):
+        if exc.errno == errno.ENOSPC:
+            return JSONResponse(
+                {"detail": "Диск сервера заполнен. Освободите место и продолжите загрузку"},
+                status_code=507,
+            )
+        return JSONResponse(
+            {"detail": "Файл временно недоступен. Повторите попытку"}, status_code=503
+        )
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def database_error(request, exc):
+        return JSONResponse(
+            {"detail": "Не удалось сохранить изменение. Повторите попытку"}, status_code=503
         )
 
     @app.post("/api/register")
@@ -112,7 +139,8 @@ def create_app(settings, mailer):
         )
 
     @app.post("/api/verify")
-    async def verify(body: Reset):
+    async def verify(body: Reset, request: Request):
+        accounts.rate("confirm/ip/" + accounts.source(request), 20, 600)
         return await accounts.verify(body.token, body.password.get_secret_value())
 
     @app.post("/api/resend")
@@ -124,7 +152,8 @@ def create_app(settings, mailer):
         return await accounts.resend(body.email, "reset", request)
 
     @app.post("/api/reset")
-    async def reset(body: Reset):
+    async def reset(body: Reset, request: Request):
+        accounts.rate("password/ip/" + accounts.source(request), 20, 600)
         return await accounts.reset(body.token, body.password.get_secret_value())
 
     @app.post("/api/logout")
@@ -277,7 +306,7 @@ def create_app(settings, mailer):
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "version": "0.1.0"}
+        return {"status": "ok", "version": __version__}
 
     app.mount("/assets", StaticFiles(directory=web), name="assets")
 

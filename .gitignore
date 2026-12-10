@@ -9,4 +9,6 @@ data/
 screenshots/
 dist/
 build/
+backups/
+data-0.1.1/
 

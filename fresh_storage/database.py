@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS shares(
  owner TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL,
  revoked INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS limits(key TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS garbage(
+ id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('blob','stage')),
+ owner TEXT NOT NULL, target TEXT NOT NULL);
 """
 
 
@@ -60,6 +63,7 @@ class Database:
         db = sqlite3.connect(self.path, timeout=15, isolation_level=None)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA busy_timeout=15000")
         try:
             yield db

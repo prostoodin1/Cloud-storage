@@ -66,16 +66,25 @@ class Accounts:
                 raise HTTPException(403, "Обновите страницу и повторите действие")
         return dict(user)
 
-    def session(self, user_id, remember=True):
+    def session(self, user_id, remember=True, expected_password=None):
         token, csrf = opaque(), opaque()
         ttl = (self.settings.session_days if remember else 1) * 86400
         with self.db.transaction() as db:
+            user = db.execute(
+                "SELECT id,email,password,verified,enabled FROM users WHERE id=?", (user_id,)
+            ).fetchone()
+            if (
+                not user
+                or not user["verified"]
+                or not user["enabled"]
+                or (expected_password is not None and user["password"] != expected_password)
+            ):
+                raise HTTPException(401, "Данные входа изменились. Войдите снова")
             db.execute("DELETE FROM sessions WHERE expires<=?", (now(),))
             db.execute(
                 "INSERT INTO sessions VALUES(?,?,?,?)", (digest(token), user_id, csrf, now() + ttl)
             )
-            user = db.execute("SELECT id,email FROM users WHERE id=?", (user_id,)).fetchone()
-        response = JSONResponse({"user": dict(user), "csrf": csrf})
+        response = JSONResponse({"user": {"id": user["id"], "email": user["email"]}, "csrf": csrf})
         response.set_cookie(
             COOKIE,
             token,
@@ -156,9 +165,17 @@ class Accounts:
             raise HTTPException(401, "Неверный email или пароль")
         if not user["verified"]:
             raise HTTPException(403, "Сначала подтвердите почту по письму")
-        return self.session(user["id"], remember)
+        return self.session(user["id"], remember, expected_password=user["password"])
 
     async def verify(self, value, password):
+        with self.db.connect() as db:
+            if not db.execute(
+                "SELECT 1 FROM actions WHERE hash=? AND purpose='verify' AND expires>?",
+                (digest(value), now()),
+            ).fetchone():
+                raise HTTPException(
+                    400, "Ссылка истекла или уже использована. Запросите новое письмо"
+                )
         async with self.hash_slots:
             encoded = await asyncio.to_thread(self.hasher.hash, password)
         with self.db.transaction() as db:
@@ -198,6 +215,12 @@ class Accounts:
         }
 
     async def reset(self, value, password):
+        with self.db.connect() as db:
+            if not db.execute(
+                "SELECT 1 FROM actions WHERE hash=? AND purpose='reset' AND expires>?",
+                (digest(value), now()),
+            ).fetchone():
+                raise HTTPException(400, "Ссылка истекла или уже использована")
         async with self.hash_slots:
             encoded = await asyncio.to_thread(self.hasher.hash, password)
         with self.db.transaction() as db:

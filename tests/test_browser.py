@@ -130,6 +130,68 @@ def test_real_browser_two_users_and_recipient(tmp_path):
             a.reload()
             expect(a.locator("#identity")).to_have_text("alice@example.com")
             assert a.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            a.set_viewport_size({"width": 1280, "height": 900})
+            # Lost create acknowledgement: use the already-created upload, not a duplicate.
+            dropped = [False]
+
+            def drop_created(route):
+                if route.request.method == "POST" and not dropped[0]:
+                    dropped[0] = True
+                    route.fetch()
+                    route.abort("failed")
+                else:
+                    route.continue_()
+
+            a.route("**/api/uploads", drop_created)
+            a.locator("#file-input").set_input_files(
+                {
+                    "name": "lost-create.txt",
+                    "mimeType": "text/plain",
+                    "buffer": b"Recovered acknowledgement",
+                }
+            )
+            expect(a.locator("#entries .row")).to_have_count(5)
+            assert dropped[0]
+            a.unroute("**/api/uploads", drop_created)
+
+            # Lost completion acknowledgement: retry must not publish the same file twice.
+            finished = [False]
+
+            def drop_completed(route):
+                if not finished[0]:
+                    finished[0] = True
+                    route.fetch()
+                    route.abort("failed")
+                else:
+                    route.continue_()
+
+            a.route("**/api/uploads/*/complete", drop_completed)
+            a.locator("#file-input").set_input_files(
+                {
+                    "name": "lost-complete.txt",
+                    "mimeType": "text/plain",
+                    "buffer": b"Only one published copy",
+                }
+            )
+            expect(a.locator("#jobs")).to_contain_text("Загрузка остановлена")
+            a.get_by_role("button", name="Продолжить", exact=True).click()
+            expect(a.locator("#entries .row")).to_have_count(6)
+            assert finished[0]
+            a.unroute("**/api/uploads/*/complete", drop_completed)
+
+            # Revoked sessions bring the login form back and clear private UI state.
+            with app.state.db.transaction() as connection:
+                connection.execute(
+                    "DELETE FROM sessions WHERE user IN (SELECT id FROM users WHERE email='alice@example.com')"
+                )
+            a.locator("#files-tab").click()
+            expect(a.locator("#welcome")).to_be_visible()
+            expect(a.locator("#identity")).to_have_text("")
+            a.locator("#email").fill("bob@example.com")
+            a.locator("#password").fill(PASSWORD)
+            a.get_by_role("button", name="Войти", exact=True).click()
+            expect(a.locator("#identity")).to_have_text("bob@example.com")
+            expect(a.locator("#entries")).to_contain_text("Здесь пока пусто")
             assert not errors, errors
             browser.close()
     finally:

@@ -5,6 +5,13 @@ let csrf = '', parent = null, generation = 0, registering = false, sharing = nul
 const jobs = new Map();
 let localJob = 0;
 const size = n => n < 1024 ? `${n} Б` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} КБ` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} МБ` : `${(n / 1024 ** 3).toFixed(2)} ГБ`;
+function loseSession() {
+  csrf = ''; parent = null; generation++; sessionGeneration++;
+  for (const job of jobs.values()) { job.paused = true; job.cancelled = true; job.controller?.abort(); }
+  jobs.clear(); $('jobs').replaceChildren(); $('entries').replaceChildren(); $('links').replaceChildren();
+  $('identity').textContent = ''; $('drive').hidden = true; $('logout').hidden = true; $('welcome').hidden = false;
+  for (const id of ['preview', 'share-dialog']) if ($(id).open) $(id).close();
+}
 function notice(message = '', error = false) { $('notice').textContent = message; $('notice').className = error ? 'error' : ''; }
 function run(fn) { return async (...args) => { try { await fn(...args); } catch (e) { notice(e.message, true); } }; }
 async function api(path, options = {}) {
@@ -14,7 +21,10 @@ async function api(path, options = {}) {
     headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(options.body);
   }
   const response = await fetch('/api' + path, {...options, headers, credentials: 'same-origin'});
-  const result = await response.json();
+  if (response.status === 401 && path !== '/login') loseSession();
+  let result;
+  try { result = await response.json(); }
+  catch { throw new Error('Сервер временно недоступен. Повторите попытку.'); }
   if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Не удалось выполнить запрос');
   return result;
 }
@@ -164,7 +174,14 @@ async function transfer(job) {
     if (!job.id) {
       job.sha256 = await checksum(job.file, job);
       if (job.paused || job.cancelled) return;
-      const status = await api('/uploads', {method: 'POST', body: {name: job.name, parent: job.parent, size: job.size, sha256: job.sha256}});
+      let status;
+      try { status = await api('/uploads', {method: 'POST', body: {name: job.name, parent: job.parent, size: job.size, sha256: job.sha256}}); }
+      catch (error) {
+        // The server may have created the upload even if its response was lost.
+        const existing = await api('/uploads');
+        status = existing.find(item => item.name === job.name && item.parent === job.parent && item.size === job.size && item.sha256 === job.sha256);
+        if (!status) throw error;
+      }
       jobs.delete(job.local); Object.assign(job, status); jobs.set(job.id, job);
     }
     let status = await api('/uploads/' + job.id); job.received = status.received;
@@ -190,8 +207,9 @@ async function restoreJobs() {
   }
 }
 $('file-input').onchange = run(async e => {
-  const target = parent, selected = [...e.target.files]; e.target.value = '';
+  const target = parent, selected = [...e.target.files], selectedSession = sessionGeneration; e.target.value = '';
   for (const file of selected) {
+    if (selectedSession !== sessionGeneration) break;
     const job = {local: 'local-' + (++localJob), file, name: file.name, size: file.size, parent: target, session: sessionGeneration};
     jobs.set(job.local, job); draw(job); await transfer(job);
   }

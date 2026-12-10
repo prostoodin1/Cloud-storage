@@ -13,6 +13,7 @@ class Settings:
     quota_bytes: int | None = None
     max_chunk_bytes: int = 8 * 1024**2
     session_days: int = 30
+    receive_timeout: float = 60
 
     def __post_init__(self):
         value = urlsplit(self.public_url)
@@ -28,6 +29,10 @@ class Settings:
             raise ValueError("Public URL must be an HTTP(S) origin without a path")
         if self.minimum_free_bytes < 0 or self.max_chunk_bytes < 1:
             raise ValueError("Invalid storage limits")
+        if self.session_days < 1 or (self.quota_bytes is not None and self.quota_bytes < 0):
+            raise ValueError("Invalid account limits")
+        if self.receive_timeout <= 0:
+            raise ValueError("Invalid request timeout")
 
     @property
     def origin(self):

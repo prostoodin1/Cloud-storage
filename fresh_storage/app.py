@@ -83,6 +83,8 @@ def create_app(settings, mailer):
     async def lifespan(app):
         with files.pool.leases():
             await asyncio.to_thread(files.recover)
+            factory = getattr(app.state, "control_factory", None)
+            control = factory() if factory else None
             cleaner = asyncio.create_task(maintenance())
             try:
                 yield
@@ -90,6 +92,8 @@ def create_app(settings, mailer):
                 cleaner.cancel()
                 with suppress(asyncio.CancelledError):
                     await cleaner
+                if control:
+                    await asyncio.to_thread(control.close)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db, app.state.files, app.state.accounts = db, files, accounts

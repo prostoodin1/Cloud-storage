@@ -20,6 +20,10 @@ def main():
     )
     actions.add_argument("--add-storage", type=Path, help="Добавить папку для новых файлов")
     actions.add_argument("--remove-storage", type=Path, help="Убрать пустую папку из конфигурации")
+    actions.add_argument(
+        "--tui", action="store_true", help="Открыть терминальную панель управления"
+    )
+    parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--host")
     parser.add_argument("--port", type=int)
@@ -31,8 +35,18 @@ def main():
     parser.add_argument("--ssl-cert", type=str)
     parser.add_argument("--ssl-key", type=str)
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"
+    )
     try:
+        if args.tui:
+            from .tui import launch
+
+            launch(
+                args.config or Path("server.json"),
+                args.mail_config.resolve() if args.mail_config else None,
+            )
+            return 0
         if args.configure:
             configure(
                 args.config or Path("server.json"),
@@ -92,8 +106,7 @@ def main():
     )
     for root in app.state.files.pool.roots.values():
         print("Файлы: " + str(root))
-    uvicorn.run(
-        app,
+    options = dict(
         host=host,
         port=port,
         ssl_certfile=args.ssl_cert,
@@ -101,5 +114,14 @@ def main():
         access_log=False,
         limit_concurrency=128,
         timeout_keep_alive=10,
+        timeout_graceful_shutdown=30,
     )
+    if args.managed:
+        from .control import LocalControl
+
+        server = uvicorn.Server(uvicorn.Config(app, **options))
+        app.state.control_factory = lambda: LocalControl(app, server, settings)
+        server.run()
+    else:
+        uvicorn.run(app, **options)
     return 0

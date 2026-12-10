@@ -62,7 +62,10 @@ class Accounts:
         if not user:
             raise HTTPException(401, "Сеанс завершён. Войдите снова")
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
-            if not secrets.compare_digest(request.headers.get("X-CSRF-Token", ""), user["csrf"]):
+            if not secrets.compare_digest(
+                request.headers.get("X-CSRF-Token", "").encode("utf-8"),
+                user["csrf"].encode("utf-8"),
+            ):
                 raise HTTPException(403, "Обновите страницу и повторите действие")
         return dict(user)
 

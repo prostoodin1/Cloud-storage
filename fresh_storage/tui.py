@@ -1,0 +1,544 @@
+import asyncio
+import socket
+
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.theme import Theme
+from textual.widgets import (
+    Button,
+    Checkbox,
+    DataTable,
+    Footer,
+    Header,
+    Input,
+    Label,
+    Log,
+    Static,
+    TabbedContent,
+    TabPane,
+    TextArea,
+)
+
+from . import __version__
+from .manager import ServerController, create_profile
+from .profile import available_disks, path_from
+
+
+def human_size(value):
+    value = float(value)
+    for unit in ("Б", "КиБ", "МиБ", "ГиБ", "ТиБ"):
+        if value < 1024 or unit == "ТиБ":
+            return f"{value:.1f} {unit}"
+        value /= 1024
+
+
+def free_port():
+    for port in range(8800, 8910, 10):
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                pass
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Confirm(ModalScreen[bool]):
+    BINDINGS = [("escape", "cancel", "Отмена")]
+
+    def action_cancel(self):
+        self.dismiss(False)
+
+    def __init__(self, message):
+        super().__init__()
+        self.message = message
+
+    def compose(self) -> ComposeResult:
+        with VerticalScroll(id="confirm-box"):
+            yield Label(self.message, markup=False)
+            with Horizontal(classes="actions"):
+                yield Button("Подтвердить", id="yes", variant="warning")
+                yield Button("Отмена", id="no")
+
+    def on_button_pressed(self, event):
+        self.dismiss(event.button.id == "yes")
+
+
+class Setup(ModalScreen[bool]):
+    BINDINGS = [("escape", "cancel", "Отмена")]
+
+    def action_cancel(self):
+        self.dismiss(False)
+
+    def __init__(self, config, mail=None):
+        super().__init__()
+        self.config, self.mail, self.port = config, mail, free_port()
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="setup-box"):
+            with VerticalScroll(id="setup-fields"):
+                yield from self.fields()
+            with Horizontal(classes="actions"):
+                yield Button("Создать сервер", id="setup-save", variant="primary")
+                yield Button("Отмена", id="setup-cancel")
+
+    def fields(self):
+        yield Label("Настройка своего сервера", classes="title")
+        yield Static(
+            "Выберите отдельные папки. Форматирование дисков не выполняется.", markup=False
+        )
+        yield Static("Определяю доступные диски…", id="available-disks", markup=False)
+        yield Label("Название")
+        yield Input("Cloud Storage", id="setup-name")
+        yield Label("Папка аккаунтов и настроек")
+        yield Input(str(self.config.parent / "server-state"), id="setup-state")
+        yield Label("Папки файлов — каждая с новой строки")
+        yield TextArea(str(self.config.parent / "files"), id="setup-roots")
+        yield Label("Локальный порт")
+        yield Input(str(self.port), id="setup-port", type="integer")
+        yield Label("Адрес сайта — для начала можно локальный")
+        yield Input(f"http://127.0.0.1:{self.port}", id="setup-url")
+        yield Label("Приватный файл почты (или SMTP_* из окружения)")
+        yield Input(str(self.mail) if self.mail else "", id="setup-mail")
+        yield Static("Публичный адрес требует отдельной настройки сети и HTTPS.", markup=False)
+        yield Static("", id="setup-error", markup=False)
+
+    async def on_mount(self):
+        disks = await asyncio.to_thread(available_disks)
+        self.query_one("#available-disks", Static).update(
+            "Диски: " + "; ".join(f"{root} свободно {human_size(free)}" for root, free, _ in disks)
+        )
+
+    async def on_button_pressed(self, event):
+        if event.button.id == "setup-cancel":
+            self.dismiss(False)
+            return
+        if event.button.id != "setup-save":
+            return
+        event.button.disabled = True
+        try:
+            name = self.query_one("#setup-name", Input).value
+            state = path_from(self.query_one("#setup-state", Input).value, self.config.parent)
+            roots = [
+                path_from(line.strip().strip('"'), self.config.parent)
+                for line in self.query_one("#setup-roots", TextArea).text.splitlines()
+                if line.strip()
+            ]
+            port = int(self.query_one("#setup-port", Input).value)
+            origin = self.query_one("#setup-url", Input).value.strip()
+            raw_mail = self.query_one("#setup-mail", Input).value.strip().strip('"')
+            mail = path_from(raw_mail, self.config.parent) if raw_mail else None
+            await asyncio.to_thread(
+                create_profile, self.config, name, state, roots, port, origin, mail
+            )
+            self.dismiss(True)
+        except Exception as error:
+            self.query_one("#setup-error", Static).update(str(error))
+            event.button.disabled = False
+
+
+class ServerPanel(App):
+    ENABLE_COMMAND_PALETTE = False
+    TITLE = "Cloud Storage · панель сервера"
+    SUB_TITLE = __version__
+    BINDINGS = [
+        ("1", 'tab("home")', "Главная"),
+        ("2", 'tab("storage")', "Хранилище"),
+        ("3", 'tab("access")', "Доступ"),
+        ("4", 'tab("journal")', "Журнал"),
+        ("r", "refresh", "Обновить"),
+        ("q", "quit", "Закрыть панель"),
+    ]
+    CSS = """
+    Screen { background: #101510; color: #edf5e6; }
+    Header { background: #26351d; }
+    Footer { background: #26351d; }
+    TabbedContent { height: 1fr; }
+    TabPane { padding: 1 2; }
+    .title { color: #bdf05b; text-style: bold; margin-bottom: 1; }
+    .actions { height: 3; margin: 1 0; }
+    .actions Button { margin-right: 1; min-width: 16; }
+    Static { height: auto; margin-bottom: 1; }
+    Input { margin-bottom: 1; }
+    #notice { color: #c4f277; height: auto; padding: 0 2; }
+    #state { text-style: bold; color: #c4f277; }
+    #transfers { height: 10; }
+    #volumes { height: 10; }
+    #users { height: 10; }
+    #events { height: 1fr; }
+    Confirm, Setup { align: center middle; background: #000000aa; }
+    #confirm-box { width: 76; height: auto; max-height: 80%; padding: 2; background: #20301a; border: round #bcf065; }
+    #setup-box { width: 90; max-width: 95%; height: 95%; padding: 1 2; background: #182216; border: round #bcf065; }
+    #setup-roots { height: 5; margin-bottom: 1; }
+    #setup-fields { height: 1fr; }
+    #setup-error { color: #ffb4a9; }
+    """
+
+    def __init__(self, config, default_mail=None, controller=None):
+        super().__init__()
+        self.register_theme(
+            Theme(
+                name="cloud-storage",
+                primary="#bdf05b",
+                secondary="#789d5f",
+                background="#101510",
+                surface="#1a2417",
+                panel="#202e1a",
+                foreground="#edf5e6",
+                dark=True,
+            )
+        )
+        self.controller = controller or ServerController(config)
+        self.default_mail = default_mail
+        self.snapshot_value = {"state": "unconfigured", "users": [], "transfers": []}
+        self.busy = False
+        self.checking_network = False
+        self.refreshing = False
+        self.users_revision = None
+        self.users_rows = []
+        self.access_revision = None
+        self.last_log = None
+
+    def compose(self) -> ComposeResult:
+        yield Header(show_clock=True)
+        yield Static("", id="notice", markup=False)
+        with TabbedContent(initial="home", id="tabs"):
+            with TabPane("Главная", id="home"):
+                with VerticalScroll():
+                    yield Static("Состояние сервера", classes="title")
+                    yield Static("Читаю состояние…", id="state", markup=False)
+                    yield Static("", id="summary", markup=False)
+                    yield Static("", id="home-network", markup=False)
+                    with Horizontal(classes="actions"):
+                        yield Button("Настроить", id="setup")
+                        yield Button("Запустить", id="start", variant="primary")
+                        yield Button("Остановить", id="stop", variant="warning")
+                    yield Static(
+                        "Закрытие этой панели не останавливает фоновый сервер.", markup=False
+                    )
+                    yield Label("Текущие загрузки")
+                    yield DataTable(id="transfers", cursor_type="row")
+            with TabPane("Хранилище", id="storage"):
+                with VerticalScroll():
+                    yield Static("Диски и папки файлов", classes="title")
+                    yield Static(
+                        "Изменения списка дисков выполняются на остановленном сервере. Уже записанные файлы не перемещаются.",
+                        markup=False,
+                    )
+                    yield DataTable(id="volumes", cursor_type="row")
+                    yield Input(
+                        placeholder="Новая папка, например D:\\CloudStorage", id="new-volume"
+                    )
+                    with Horizontal(classes="actions"):
+                        yield Button("Добавить папку", id="add-volume")
+                        yield Button("Убрать выбранную", id="remove-volume")
+            with TabPane("Доступ", id="access"):
+                with VerticalScroll():
+                    yield Static("Интернет и пользователи", classes="title")
+                    yield Static("", id="network-detail", markup=False)
+                    yield Button("Проверить сеть", id="diagnose")
+                    yield Label("Адрес сайта (DNS и HTTPS настраиваются отдельно)")
+                    yield Input(id="public-url")
+                    yield Label("Локальный порт сервера")
+                    yield Input(id="listen-port", type="integer")
+                    yield Label("Приватный файл почты — пусто для SMTP_* из окружения")
+                    yield Input(id="mail-config")
+                    yield Checkbox("Разрешить регистрацию", id="signup")
+                    yield Label("Лимит одного аккаунта в ГиБ — пусто без отдельной квоты")
+                    yield Input(id="quota", type="integer")
+                    yield Button("Сохранить настройки", id="save-access")
+                    yield Static(
+                        "Настройки меняются на остановленном сервере. Доступ пользователя можно менять во время работы.",
+                        markup=False,
+                    )
+                    yield DataTable(id="users", cursor_type="row")
+                    yield Static(
+                        "Показаны первые 200 пользователей. Сеансы — аккаунты с действующим входом, не число открытых вкладок.",
+                        markup=False,
+                    )
+                    yield Button("Изменить доступ выбранного", id="user-access")
+            with TabPane("Журнал", id="journal"):
+                yield Static("Последние события и сообщения сервера", classes="title")
+                yield Log(id="events", auto_scroll=True, max_lines=250)
+        yield Footer()
+
+    async def on_mount(self):
+        self.theme = "cloud-storage"
+        self.query_one("#transfers", DataTable).add_columns("Файл", "Принято", "Размер", "Готово")
+        self.query_one("#volumes", DataTable).add_columns("Папка", "Состояние", "Свободно", "Всего")
+        self.query_one("#users", DataTable).add_columns("Email", "Почта", "Доступ")
+        await self.refresh_status()
+        self.set_interval(2, self.refresh_status)
+
+    def action_tab(self, tab):
+        self.query_one("#tabs", TabbedContent).active = tab
+
+    async def action_refresh(self):
+        await self.refresh_status()
+
+    def message(self, value):
+        self.query_one("#notice", Static).update(value)
+
+    async def refresh_status(self):
+        if self.refreshing:
+            return
+        self.refreshing = True
+        try:
+            value = await asyncio.to_thread(self.controller.snapshot)
+            self.snapshot_value = value
+            state = value["state"]
+            names = {
+                "unconfigured": "Настройте свой сервер",
+                "stopped": "Сервер остановлен",
+                "starting": "Сервер запускается",
+                "running": "Сервер работает",
+                "stopping": "Сервер завершает текущие запросы",
+                "unmanaged": "Выбранный порт занят процессом без подключения к панели",
+            }
+            self.query_one("#state", Static).update(names.get(state, state))
+            configured, active = (
+                state != "unconfigured",
+                state in {"running", "starting", "stopping", "unmanaged"},
+            )
+            self.query_one("#summary", Static).update(
+                f"{value.get('name', 'Cloud Storage')}\nСайт: {value.get('url', '')}\nАккаунтов: {value.get('total_users', '—')}  ·  С действующим входом: {value.get('sessions', '—')}  ·  Файлы: {human_size(value.get('used', 0))}"
+                if configured
+                else "Выберите папки на своих дисках. Учётные данные других установок не используются."
+            )
+            network = value.get("network", {})
+            self.query_one("#home-network", Static).update(
+                "Интернет (последняя проверка): " + network.get("title", "не проверен")
+            )
+            self.query_one("#network-detail", Static).update(
+                network.get("title", "Не проверен")
+                + "\n"
+                + network.get("detail", "")
+                + ("\nПроверено: " + network["checked_at"] if network.get("checked_at") else "")
+            )
+            settings_locked = state in {"running", "starting", "stopping"}
+            for ident, disabled in {
+                "setup": configured or self.busy,
+                "start": not configured or active or self.busy,
+                "stop": state not in {"running", "starting"} or self.busy,
+                "add-volume": not configured or settings_locked or self.busy,
+                "remove-volume": not configured or settings_locked or self.busy,
+                "save-access": not configured or settings_locked or self.busy,
+                "user-access": state != "running" or self.busy,
+                "diagnose": self.checking_network,
+            }.items():
+                self.query_one("#" + ident, Button).disabled = disabled
+            table = self.query_one("#transfers", DataTable)
+            table.clear()
+            for item in value.get("transfers", []):
+                percent = item["received"] / item["size"] * 100 if item["size"] else 100
+                table.add_row(
+                    Text(item["name"]),
+                    human_size(item["received"]),
+                    human_size(item["size"]),
+                    f"{percent:.0f}%",
+                    key=item["id"],
+                )
+            volumes = self.query_one("#volumes", DataTable)
+            selected = volumes.cursor_row
+            volumes.clear()
+            for item in value.get("volumes", []):
+                volumes.add_row(
+                    Text(item["path"]),
+                    "Доступен" if item["online"] else "Не подключён",
+                    human_size(item["free"]),
+                    human_size(item["total"]),
+                    key=item["path"],
+                )
+            if volumes.row_count:
+                volumes.move_cursor(row=min(selected, volumes.row_count - 1))
+            users = value.get("users", [])
+            revision = tuple(
+                (item["id"], item["enabled"], item["verified"], item["email"]) for item in users
+            )
+            if revision != self.users_revision:
+                user_table = self.query_one("#users", DataTable)
+                selected_id = (
+                    self.users_rows[user_table.cursor_row]["id"]
+                    if self.users_rows and user_table.cursor_row < len(self.users_rows)
+                    else None
+                )
+                user_table.clear()
+                for item in users:
+                    user_table.add_row(
+                        Text(item["email"]),
+                        "Подтверждена" if item["verified"] else "Ожидает письма",
+                        "Открыт" if item["enabled"] else "Отключён",
+                        key=item["id"],
+                    )
+                if selected_id:
+                    for index, item in enumerate(users):
+                        if item["id"] == selected_id:
+                            user_table.move_cursor(row=index)
+                self.users_rows, self.users_revision = users, revision
+            access = (
+                value.get("url"),
+                value.get("signup"),
+                value.get("quota"),
+                value.get("mail_config"),
+                value.get("port"),
+            )
+            if configured and access != self.access_revision:
+                self.query_one("#public-url", Input).value = value["url"]
+                self.query_one("#listen-port", Input).value = str(value.get("port", 8800))
+                self.query_one("#mail-config", Input).value = value.get("mail_config", "")
+                self.query_one("#signup", Checkbox).value = value["signup"]
+                self.query_one("#quota", Input).value = (
+                    str(value["quota"] // 1024**3) if value.get("quota") is not None else ""
+                )
+                self.access_revision = access
+            log = await asyncio.to_thread(self.controller.journal)
+            if log != self.last_log:
+                widget = self.query_one("#events", Log)
+                widget.clear()
+                widget.write_lines(log.splitlines())
+                self.last_log = log
+        except Exception as error:
+            self.message("Не удалось прочитать состояние: " + str(error))
+        finally:
+            self.refreshing = False
+
+    def perform(self, function, success):
+        if self.busy:
+            return
+        self.busy = True
+        self.message("Выполняю…")
+
+        async def work():
+            try:
+                await asyncio.to_thread(function)
+                self.message(success)
+            except Exception as error:
+                self.message("Не удалось выполнить действие: " + str(error))
+            finally:
+                self.busy = False
+                await self.refresh_status()
+
+        self.run_worker(work(), group="owner-action", exclusive=True)
+
+    def on_button_pressed(self, event):
+        ident = event.button.id
+        if ident == "setup":
+            self.push_screen(
+                Setup(self.controller.config, self.default_mail),
+                lambda saved: self.run_worker(self.refresh_status()) if saved else None,
+            )
+        elif ident == "start":
+            self.perform(self.controller.start, "Сервер запущен фоном. Панель можно закрыть.")
+        elif ident == "stop":
+            self.push_screen(
+                Confirm(
+                    "Остановить сервер? Новые подключения прекратятся, текущие запросы завершаются штатно."
+                ),
+                lambda yes: (
+                    self.perform(
+                        self.controller.stop,
+                        "Запрошена остановка. Дождитесь статуса «Сервер остановлен».",
+                    )
+                    if yes
+                    else None
+                ),
+            )
+        elif ident == "diagnose":
+            self.check_network()
+        elif ident == "add-volume":
+            value = self.query_one("#new-volume", Input).value.strip().strip('"')
+            if value:
+                self.perform(
+                    lambda: self.controller.storage(value),
+                    "Папка добавлена. Применится при запуске сервера.",
+                )
+        elif ident == "remove-volume":
+            table = self.query_one("#volumes", DataTable)
+            volumes = self.snapshot_value.get("volumes", [])
+            if table.cursor_row < len(volumes):
+                path = volumes[table.cursor_row]["path"]
+                self.push_screen(
+                    Confirm(
+                        "Убрать из списка папку "
+                        + path
+                        + "? Это разрешено только для пустого хранилища. Сама папка не удаляется."
+                    ),
+                    lambda yes: (
+                        self.perform(
+                            lambda: self.controller.storage(path, True),
+                            "Папка убрана из конфигурации.",
+                        )
+                        if yes
+                        else None
+                    ),
+                )
+        elif ident == "save-access":
+            origin = self.query_one("#public-url", Input).value.strip()
+            signup = self.query_one("#signup", Checkbox).value
+            mail = self.query_one("#mail-config", Input).value.strip()
+            raw_quota = self.query_one("#quota", Input).value.strip()
+            try:
+                quota = int(raw_quota) if raw_quota else None
+                port = int(self.query_one("#listen-port", Input).value)
+            except ValueError:
+                self.message(
+                    "Проверьте порт и лимит: нужны целые числа; лимит можно оставить пустым."
+                )
+                return
+            self.perform(
+                lambda: self.controller.save_access(origin, signup, quota, mail, port),
+                "Настройки сохранены. Изменение адреса само по себе не публикует сервер.",
+            )
+        elif ident == "user-access":
+            index = self.query_one("#users", DataTable).cursor_row
+            if index < len(self.users_rows):
+                user = dict(self.users_rows[index])
+                enabled = not bool(user["enabled"])
+                message = (
+                    ("Разрешить доступ " if enabled else "Отключить доступ ")
+                    + user["email"]
+                    + "?"
+                    + (
+                        ""
+                        if enabled
+                        else " Его сеансы будут завершены, публичные ссылки отключены."
+                    )
+                )
+                self.push_screen(
+                    Confirm(message),
+                    lambda yes: (
+                        self.perform(
+                            lambda: self.controller.user_access(user["id"], enabled),
+                            "Доступ пользователя обновлён.",
+                        )
+                        if yes
+                        else None
+                    ),
+                )
+
+    def check_network(self):
+        if self.checking_network:
+            return
+        self.checking_network = True
+        self.message("Проверяю сеть. Управление сервером остаётся доступным.")
+
+        async def work():
+            try:
+                await asyncio.to_thread(self.controller.diagnose)
+                if not self.busy:
+                    self.message("Сеть проверена. Порты и настройки роутера не изменялись.")
+            except Exception as error:
+                self.message("Не удалось проверить сеть: " + str(error))
+            finally:
+                self.checking_network = False
+                await self.refresh_status()
+
+        self.run_worker(work(), group="network-diagnosis", exclusive=True)
+
+
+def launch(config, default_mail=None):
+    ServerPanel(config, default_mail).run()

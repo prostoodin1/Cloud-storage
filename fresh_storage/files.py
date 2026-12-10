@@ -2,9 +2,11 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import re
 import sqlite3
+import threading
 import unicodedata
 import uuid
 from contextlib import contextmanager
@@ -14,6 +16,8 @@ from fastapi import HTTPException
 
 from .database import now
 from .volumes import VolumeError, VolumePool
+
+LOG = logging.getLogger("fresh_storage")
 
 
 def filename(value):
@@ -175,6 +179,7 @@ class Files:
             )
             db.execute("DELETE FROM entries WHERE id=? AND owner=?", (ident, owner))
         self.sweep()
+        LOG.info("Объект хранилища удалён; занятые файлы будут очищены после освобождения.")
         return {"message": "Удалено"}
 
     def sweep(self):
@@ -249,6 +254,7 @@ class Files:
                 "INSERT INTO uploads(id,owner,parent,name,size,sha256,expires,created,volume) VALUES(?,?,?,?,?,?,?,?,?)",
                 (ident, owner, parent, name, size, sha256, now() + 7 * 86400, now(), volume),
             )
+        LOG.info("Создана загрузка: %d байт.", size)
         return self.status(owner, ident)
 
     def status(self, owner, ident):
@@ -314,12 +320,24 @@ class Files:
             if item["state"] != "uploading" or item["received"] != item["size"]:
                 raise HTTPException(409, "Сначала загрузите все части файла")
             path = self.stage(ident)
+            cancelled = threading.Event()
 
             def checksum():
                 with path.open("rb") as f:
-                    return hashlib.file_digest(f, "sha256").hexdigest()
+                    result = hashlib.sha256()
+                    while block := f.read(1024 * 1024):
+                        if cancelled.is_set():
+                            return None
+                        result.update(block)
+                    return result.hexdigest()
 
-            if await asyncio.to_thread(checksum) != item["sha256"]:
+            try:
+                checksum_value = await asyncio.to_thread(checksum)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            if checksum_value != item["sha256"]:
+                LOG.warning("SHA-256 не совпал. Файл не опубликован.")
                 raise HTTPException(
                     422, "Контрольная сумма не совпала. Отмените загрузку и повторите"
                 )
@@ -362,6 +380,7 @@ class Files:
                     if not committed and target.exists():
                         os.replace(target, path)
                 raise
+            LOG.info("Загрузка завершена, целостность проверена: %d байт.", item["size"])
             return self.status(owner, ident)
 
     async def cancel(self, owner, ident):
@@ -374,6 +393,7 @@ class Files:
                 )
                 db.execute("DELETE FROM uploads WHERE id=? AND owner=?", (ident, owner))
             self.sweep()
+        LOG.info("Незавершённая загрузка отменена.")
         return {"message": "Загрузка отменена"}
 
     def token(self, ident):

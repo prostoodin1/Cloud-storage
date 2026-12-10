@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloud-storage-fresh"
-version = "0.2.0"
+version = "0.3.0"
 description = "A simple private file server and website"
 requires-python = ">=3.11"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
   "uvicorn>=0.30,<1",
   "argon2-cffi>=23.1,<26",
   "pywin32>=308,<400; sys_platform == 'win32'",
+  "textual>=8.2,<9",
 ]
 
 [project.optional-dependencies]

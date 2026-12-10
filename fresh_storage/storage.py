@@ -1,9 +1,12 @@
 import os
 from contextlib import contextmanager
+from pathlib import Path
 
 
 def checked_directory(root):
     root = root.resolve()
+    if root == Path(root.anchor) or root.is_relative_to(Path(__file__).resolve().parent):
+        raise ValueError("Choose a dedicated storage folder outside the program files")
     root.mkdir(parents=True, exist_ok=True)
     for name in (".server", "users", "staging"):
         path = root / name
@@ -16,6 +19,8 @@ def checked_directory(root):
         "storage.sqlite3-shm",
         "share.key",
         "run.lock",
+        "instance.id",
+        "volume.json",
     ):
         path = root / ".server" / name
         if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
@@ -24,8 +29,14 @@ def checked_directory(root):
 
 
 @contextmanager
-def storage_lease(root):
-    path = checked_directory(root) / ".server" / "run.lock"
+def storage_lease(root, initialize=True):
+    if initialize:
+        root = checked_directory(root)
+    elif not root.is_dir() or not (root / ".server").is_dir():
+        raise RuntimeError("Storage disk is unavailable")
+    path = root / ".server" / "run.lock"
+    if path.is_symlink():
+        raise RuntimeError("Storage lock cannot be a symbolic link")
     with path.open("a+b") as stream:
         stream.seek(0, 2)
         if stream.tell() == 0:

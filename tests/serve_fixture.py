@@ -7,6 +7,7 @@ from pathlib import Path
 import uvicorn
 
 from fresh_storage.app import create_app
+from fresh_storage.profile import load_profile
 from fresh_storage.settings import Settings
 
 
@@ -24,9 +25,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--config", type=Path)
     args = parser.parse_args()
     settings = Settings(
         args.directory, public_url=f"http://127.0.0.1:{args.port}", minimum_free_bytes=0
     )
+    if args.config:
+        settings, _, _, _ = load_profile(args.config)
     app = create_app(settings, FileMailbox(args.directory.parent / "mailbox.json"))
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False, log_level="error")

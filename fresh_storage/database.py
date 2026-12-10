@@ -57,6 +57,15 @@ class Database:
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.executescript(SCHEMA)
+        # Additive migration: the original directory remains volume 'legacy'.
+        with self.transaction() as db:
+            for table in ("entries", "uploads", "garbage"):
+                if "volume" not in {
+                    row["name"] for row in db.execute("PRAGMA table_info(" + table + ")")
+                }:
+                    db.execute(
+                        "ALTER TABLE " + table + " ADD COLUMN volume TEXT NOT NULL DEFAULT 'legacy'"
+                    )
 
     @contextmanager
     def connect(self):

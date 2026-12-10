@@ -16,7 +16,8 @@ from .accounts import Accounts
 from .database import Database, opaque
 from .files import Files
 from .http import SecurityMiddleware
-from .storage import checked_directory, storage_lease
+from .storage import checked_directory
+from .volumes import VolumeError
 
 
 class PasswordBody(BaseModel):
@@ -80,7 +81,7 @@ def create_app(settings, mailer):
 
     @asynccontextmanager
     async def lifespan(app):
-        with storage_lease(root):
+        with files.pool.leases():
             await asyncio.to_thread(files.recover)
             cleaner = asyncio.create_task(maintenance())
             try:
@@ -100,6 +101,13 @@ def create_app(settings, mailer):
     async def disconnected(request, exc):
         return JSONResponse(
             {"detail": "Соединение прервано. Загрузку можно продолжить"}, status_code=499
+        )
+
+    @app.exception_handler(VolumeError)
+    async def volume_unavailable(request, exc):
+        return JSONResponse(
+            {"detail": "Диск хранения недоступен. Подключите выбранный диск и повторите попытку"},
+            status_code=503,
         )
 
     @app.exception_handler(RequestValidationError)

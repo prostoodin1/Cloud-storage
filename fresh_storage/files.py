@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import os
 import re
-import shutil
 import sqlite3
 import unicodedata
 import uuid
@@ -14,6 +13,7 @@ from weakref import WeakValueDictionary
 from fastapi import HTTPException
 
 from .database import now
+from .volumes import VolumeError, VolumePool
 
 
 def filename(value):
@@ -37,6 +37,7 @@ class Files:
             path = self.root / name
             path.mkdir(exist_ok=True)
             self.safe(path)
+        self.pool = VolumePool(self.root, settings.storage_directories, db)
         key = self.root / ".server" / "share.key"
         if not key.exists():
             with db.connect() as connection:
@@ -55,36 +56,42 @@ class Files:
         # A power loss between rename and SQLite commit must not strand an upload.
         with self.db.connect() as connection:
             pending = connection.execute(
-                "SELECT id,owner FROM uploads WHERE state='uploading'"
+                "SELECT id,owner,volume FROM uploads WHERE state='uploading'"
             ).fetchall()
         for item in pending:
-            stage, target = self.stage(item["id"]), self.blob(item["owner"], item["id"])
+            stage, target = (
+                self.stage(item["id"], item["volume"]),
+                self.blob(item["owner"], item["id"], item["volume"]),
+            )
             if not stage.exists() and target.exists():
                 os.replace(target, stage)
         self.maintain()
 
-    def safe(self, path):
-        if not path.resolve().is_relative_to(self.root):
+    def safe(self, path, root=None):
+        root = root or self.root
+        if not path.resolve().is_relative_to(root):
             raise RuntimeError("Storage path escaped its directory")
         for part in [path, *path.parents]:
-            if part == self.root:
+            if part == root:
                 break
             if part.is_symlink() or (hasattr(part, "is_junction") and part.is_junction()):
                 raise RuntimeError("Links inside storage are not supported")
         return path
 
-    def blob(self, owner, ident):
+    def blob(self, owner, ident, volume=None):
         if not re.fullmatch("[a-f0-9]{32}", owner) or not re.fullmatch("[a-f0-9]{32}", ident):
             raise HTTPException(404, "Файл не найден")
-        directory = self.root / "users" / owner
-        self.safe(directory)
+        root = self.pool.location("entries", ident, volume)
+        directory = root / "users" / owner
+        self.safe(directory, root)
         directory.mkdir(exist_ok=True)
-        return self.safe(directory / ident)
+        return self.safe(directory / ident, root)
 
-    def stage(self, ident):
+    def stage(self, ident, volume=None):
         if not re.fullmatch("[a-f0-9]{32}", ident):
             raise HTTPException(404, "Загрузка не найдена")
-        return self.safe(self.root / "staging" / ident)
+        root = self.pool.location("uploads", ident, volume)
+        return self.safe(root / "staging" / ident, root)
 
     def entry(self, owner, ident, db=None):
         if db is None:
@@ -151,20 +158,20 @@ class Files:
         with self.db.transaction() as db:
             self.entry(owner, ident, db)
             rows = db.execute(
-                "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT e.id FROM entries e JOIN tree t ON e.id=t.id WHERE e.kind='file'",
+                "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT e.id,e.volume FROM entries e JOIN tree t ON e.id=t.id WHERE e.kind='file'",
                 (ident, owner),
             ).fetchall()
             pending = db.execute(
-                "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT u.id FROM uploads u JOIN tree t ON u.parent=t.id WHERE u.owner=?",
+                "WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT e.id FROM entries e JOIN tree t ON e.parent=t.id WHERE e.owner=?) SELECT u.id,u.volume FROM uploads u JOIN tree t ON u.parent=t.id WHERE u.owner=?",
                 (ident, owner, owner),
             ).fetchall()
             db.executemany(
-                "INSERT INTO garbage(kind,owner,target) VALUES('blob',?,?)",
-                [(owner, row["id"]) for row in rows],
+                "INSERT INTO garbage(kind,owner,target,volume) VALUES('blob',?,?,?)",
+                [(owner, row["id"], row["volume"]) for row in rows],
             )
             db.executemany(
-                "INSERT INTO garbage(kind,owner,target) VALUES('stage',?,?)",
-                [(owner, row["id"]) for row in pending],
+                "INSERT INTO garbage(kind,owner,target,volume) VALUES('stage',?,?,?)",
+                [(owner, row["id"], row["volume"]) for row in pending],
             )
             db.execute("DELETE FROM entries WHERE id=? AND owner=?", (ident, owner))
         self.sweep()
@@ -177,12 +184,12 @@ class Files:
         for row in rows:
             try:
                 path = (
-                    self.stage(row["target"])
+                    self.stage(row["target"], row["volume"])
                     if row["kind"] == "stage"
-                    else self.blob(row["owner"], row["target"])
+                    else self.blob(row["owner"], row["target"], row["volume"])
                 )
                 path.unlink(missing_ok=True)
-            except OSError:
+            except (OSError, VolumeError):
                 continue
             with self.db.transaction() as db:
                 db.execute("DELETE FROM garbage WHERE id=?", (row["id"],))
@@ -190,11 +197,12 @@ class Files:
     def maintain(self):
         with self.db.transaction() as db:
             expired = db.execute(
-                "SELECT id,owner FROM uploads WHERE state='uploading' AND expires<=?", (now(),)
+                "SELECT id,owner,volume FROM uploads WHERE state='uploading' AND expires<=?",
+                (now(),),
             ).fetchall()
             db.executemany(
-                "INSERT INTO garbage(kind,owner,target) VALUES('stage',?,?)",
-                [(row["owner"], row["id"]) for row in expired],
+                "INSERT INTO garbage(kind,owner,target,volume) VALUES('stage',?,?,?)",
+                [(row["owner"], row["id"], row["volume"]) for row in expired],
             )
             db.execute("DELETE FROM uploads WHERE expires<=?", (now(),))
             db.execute("DELETE FROM sessions WHERE expires<=?", (now(),))
@@ -223,14 +231,7 @@ class Files:
             ).fetchone()[0]
             if active >= 10:
                 raise HTTPException(429, "Завершите или отмените предыдущие загрузки")
-            reserved = db.execute(
-                "SELECT coalesce(sum(size-received),0) FROM uploads WHERE state IN ('uploading','verifying')"
-            ).fetchone()[0]
-            if (
-                shutil.disk_usage(self.root).free - reserved - size
-                < self.settings.minimum_free_bytes
-            ):
-                raise HTTPException(507, "На сервере недостаточно свободного места")
+            volume = self.pool.choose(db, size, self.settings.minimum_free_bytes)
             used = db.execute(
                 "SELECT coalesce(sum(size),0) FROM entries WHERE owner=?", (owner,)
             ).fetchone()[0]
@@ -243,10 +244,10 @@ class Files:
                 and used + pending + size > self.settings.quota_bytes
             ):
                 raise HTTPException(507, "Недостаточно места в вашем хранилище")
-            self.stage(ident).touch(exist_ok=False)
+            self.stage(ident, volume).touch(exist_ok=False)
             db.execute(
-                "INSERT INTO uploads(id,owner,parent,name,size,sha256,expires,created) VALUES(?,?,?,?,?,?,?,?)",
-                (ident, owner, parent, name, size, sha256, now() + 7 * 86400, now()),
+                "INSERT INTO uploads(id,owner,parent,name,size,sha256,expires,created,volume) VALUES(?,?,?,?,?,?,?,?,?)",
+                (ident, owner, parent, name, size, sha256, now() + 7 * 86400, now(), volume),
             )
         return self.status(owner, ident)
 
@@ -335,7 +336,7 @@ class Files:
                     os.replace(path, target)
                     moved = True
                     db.execute(
-                        "INSERT INTO entries(id,owner,parent,name,kind,size,sha256,created,modified) VALUES(?,?,?,?,'file',?,?,?,?)",
+                        "INSERT INTO entries(id,owner,parent,name,kind,size,sha256,created,modified,volume) VALUES(?,?,?,?,'file',?,?,?,?,?)",
                         (
                             entry,
                             owner,
@@ -345,6 +346,7 @@ class Files:
                             item["sha256"],
                             now(),
                             now(),
+                            item["volume"],
                         ),
                     )
                     db.execute(
@@ -364,10 +366,11 @@ class Files:
 
     async def cancel(self, owner, ident):
         async with self.locks.setdefault(ident, asyncio.Lock()):
-            self.status(owner, ident)
+            item = self.status(owner, ident)
             with self.db.transaction() as db:
                 db.execute(
-                    "INSERT INTO garbage(kind,owner,target) VALUES('stage',?,?)", (owner, ident)
+                    "INSERT INTO garbage(kind,owner,target,volume) VALUES('stage',?,?,?)",
+                    (owner, ident, item["volume"]),
                 )
                 db.execute("DELETE FROM uploads WHERE id=? AND owner=?", (ident, owner))
             self.sweep()

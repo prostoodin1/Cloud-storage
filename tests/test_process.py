@@ -35,6 +35,7 @@ class ProcessServer:
                 str(self.root),
                 "--port",
                 str(self.port),
+                *(["--config", str(self.profile)] if getattr(self, "profile", None) else []),
             ],
             stdout=self.log,
             stderr=subprocess.STDOUT,

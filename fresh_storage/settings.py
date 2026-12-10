@@ -14,6 +14,7 @@ class Settings:
     max_chunk_bytes: int = 8 * 1024**2
     session_days: int = 30
     receive_timeout: float = 60
+    storage_directories: tuple[Path, ...] = ()
 
     def __post_init__(self):
         value = urlsplit(self.public_url)

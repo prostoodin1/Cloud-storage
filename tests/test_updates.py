@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import threading
 import time
 from collections import namedtuple
@@ -14,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from textual.widgets import Button, ProgressBar, Static
 
 from fresh_storage.tui import ServerPanel
-from fresh_storage.update_release import create_key, sign_release
+from fresh_storage.update_release import create_key, load_key, public_key, sign_release
 from fresh_storage.update_ui import UpdateScreen
 from fresh_storage.updates import UpdateCancelled, UpdateClient, UpdateError
 
@@ -263,3 +264,30 @@ def test_cached_bytes_are_reverified_before_reuse_and_repaired_if_modified(tmp_p
         assert repaired != directory
         assert (repaired / "server.whl").read_bytes() == files["server.whl"]
         assert requested[-2:] == ["/server.whl", "/zrok.zip"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows DPAPI")
+def test_release_signer_can_be_protected_by_windows_without_plaintext_key(tmp_path):
+    key = tmp_path / "release.update-key.dpapi"
+    public = create_key(key)
+    assert b"PRIVATE KEY" not in key.read_bytes()
+    assert public_key(load_key(key)) == public
+    original = key.read_bytes()
+    with pytest.raises(FileExistsError):
+        create_key(key)
+    assert key.read_bytes() == original
+
+
+def test_builtin_channel_needs_no_manual_config_but_local_override_takes_priority(tmp_path, monkeypatch):
+    with update_server(tmp_path) as (fixture, _, _, _, _):
+        public = __import__("base64").b64encode(fixture.key.public_bytes_raw()).decode()
+    channel = tmp_path / "bundled-channel.json"
+    channel.write_text(json.dumps({"manifest_url": "https://updates.example/stable/manifest.json", "public_key": public}))
+    monkeypatch.setattr("fresh_storage.updates.BUILTIN_CHANNEL", channel)
+    profile = tmp_path / "profile/server.json"
+    client = UpdateClient.from_config(profile)
+    assert client.url == "https://updates.example/stable/manifest.json"
+    assert client.cache == profile.parent / ".updates"
+    profile.parent.mkdir()
+    (profile.parent / "update-source.json").write_text(json.dumps({"manifest_url": "https://own.example/manifest.json", "public_key": public}))
+    assert UpdateClient.from_config(profile).url == "https://own.example/manifest.json"

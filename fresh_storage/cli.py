@@ -5,6 +5,7 @@ from pathlib import Path
 
 import uvicorn
 
+from . import __version__
 from .app import create_app
 from .mail import configured_mailer
 from .profile import change_storage, configure, load_profile
@@ -24,7 +25,10 @@ def main():
         "--tui", action="store_true", help="Открыть терминальную панель управления"
     )
     actions.add_argument("--setup-zrok", action="store_true", help="Открыть терминальную панель сразу на настройках zrok2")
+    actions.add_argument("--check-update", action="store_true", help="Проверить обновления без открытия панели")
     parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--update-probe", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
     parser.add_argument(
         "--publish-free", action="store_true", help="Временный публичный HTTPS через localhost.run"
     )
@@ -49,6 +53,17 @@ def main():
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"
     )
     try:
+        if args.check_update:
+            import json
+
+            from .updates import UpdateClient
+
+            client = UpdateClient.from_config(args.config or Path("server.json"))
+            if client is None:
+                raise ValueError("Канал обновлений не настроен")
+            release = client.check()
+            print(json.dumps({"installed": __version__, "available": release.version if release else None}))
+            return 0
         if args.tui or args.setup_zrok:
             from .tui import launch
 
@@ -138,6 +153,11 @@ def main():
             tunnel = FreeTunnel(settings.directory, port)
             settings = replace(settings, public_url=tunnel.url)
         app = create_app(settings, mailer)
+        if args.update_probe:
+            if not args.managed:
+                raise ValueError("Проверка обновления требует управления сервером")
+            app.state.update_gate.pause(True)
+            app.state.update_probe = True
         if settings.mesh_config:
             if host != "127.0.0.1":
                 raise ValueError("Участник сети использует локальный HTTP на 127.0.0.1")

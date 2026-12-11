@@ -239,6 +239,7 @@ class ServerPanel(App):
         self.update_client = update_client
         self.update_release = None
         self.checking_updates = False
+        self.update_recovery_failed = False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -358,9 +359,24 @@ class ServerPanel(App):
         self.query_one("#transfers", DataTable).add_columns("Файл", "Принято", "Размер", "Готово")
         self.query_one("#volumes", DataTable).add_columns("Папка", "Состояние", "Свободно", "Всего")
         self.query_one("#users", DataTable).add_columns("Email", "Почта", "Доступ")
+        try:
+            from .deployment import installation_root, read_pointer
+            from .update_install import UpdateInstaller
+
+            root = installation_root()
+            if root:
+                await asyncio.to_thread(UpdateInstaller(self.controller, root, None).recover)
+                if read_pointer(root) != __version__:
+                    self.exit(result="restart")
+                    return
+        except UpdateError as error:
+            self.update_recovery_failed = True
+            self.action_error = str(error)
+            self.message("Обновление требует внимания: " + str(error))
         await self.refresh_status()
         self.set_interval(2, self.refresh_status)
-        self.run_worker(self.check_updates(), group="update-check", exclusive=True)
+        if not self.update_recovery_failed:
+            self.run_worker(self.check_updates(), group="update-check", exclusive=True)
 
     async def check_updates(self):
         if self.checking_updates:
@@ -379,14 +395,28 @@ class ServerPanel(App):
                 status.update("Обновления: источник ещё не настроен. Текущая версия " + __version__)
                 return
             self.update_client = client
+            from .deployment import installation_root, read_pointer
+
+            installed = installation_root()
+            if installed:
+                client.current = read_pointer(installed)
             release = await asyncio.to_thread(client.check)
             self.update_release = release
             if release:
                 status.update("Доступно обновление " + release.version)
                 if len(self.screen_stack) == 1:
-                    self.push_screen(UpdateScreen(client, release))
+                    from .deployment import installation_root
+
+                    root = installation_root()
+                    apply_update = None
+                    if root:
+                        from .update_install import UpdateInstaller
+
+                        installer = UpdateInstaller(self.controller, root, client)
+                        apply_update = installer.apply
+                    self.push_screen(UpdateScreen(client, release, apply_update))
             else:
-                status.update("Установлена последняя версия · " + __version__)
+                status.update("Установлена последняя версия · " + client.current)
         except UpdateError as error:
             status.update("Обновления: " + str(error))
         except Exception:
@@ -516,8 +546,8 @@ class ServerPanel(App):
                 self.mesh_revision = revision
             for ident, disabled in {
                 "setup": configured or self.busy,
-                "start": not configured or active or self.busy,
-                "publish": not configured or active or self.busy,
+                "start": not configured or active or self.busy or self.update_recovery_failed,
+                "publish": not configured or active or self.busy or self.update_recovery_failed,
                 "stop": state not in {"running", "starting"} or self.busy,
                 "add-volume": not configured or settings_locked or self.busy,
                 "remove-volume": not configured or settings_locked or self.busy,
@@ -809,4 +839,13 @@ class ServerPanel(App):
 
 
 def launch(config, default_mail=None, initial_tab="home"):
-    ServerPanel(config, default_mail, initial_tab=initial_tab).run()
+    result = ServerPanel(config, default_mail, initial_tab=initial_tab).run()
+    if result == "restart":
+        import os
+
+        from .deployment import executable, installation_root, read_pointer
+
+        root = installation_root()
+        if root:
+            program = str(executable(root, read_pointer(root)))
+            os.execv(program, [program, "--tui", "--config", str(config)])

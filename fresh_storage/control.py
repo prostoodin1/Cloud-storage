@@ -72,6 +72,16 @@ class LocalControl:
                     self.send_json(200, {"state": "stopping"})
                     control.server.should_exit = True
                     return
+                if self.path in {"/pause-update", "/resume-update"}:
+                    if self.path == "/resume-update" and getattr(control.app.state, "update_probe", False):
+                        try:
+                            control.app.state.files.recover()
+                            control.app.state.update_probe = False
+                        except Exception:
+                            return self.send_json(503, {"error": "Восстановление файлов ещё не завершено"})
+                    control.app.state.update_gate.pause(self.path == "/pause-update")
+                    self.send_json(200, control.app.state.update_gate.snapshot())
+                    return
                 if self.path != "/user":
                     return self.send_json(404, {})
                 try:
@@ -132,6 +142,7 @@ class LocalControl:
             if self.server.should_exit
             else ("running" if self.server.started else "starting"),
             "version": __version__,
+            "update_gate": self.app.state.update_gate.snapshot(),
             "users": users,
             "total_users": total_users,
             "transfers": transfers,

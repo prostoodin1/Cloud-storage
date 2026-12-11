@@ -28,18 +28,37 @@ def create_key(path):
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
+    if path.suffix == ".dpapi":
+        if os.name != "nt":
+            raise UpdateError("Ключ DPAPI создаётся только в Windows")
+        import win32crypt
+
+        encoded = win32crypt.CryptProtectData(encoded, "Cloud Storage release signer", None, None, None, 1)
     descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(descriptor, "wb") as stream:
         stream.write(encoded)
     return public_key(key)
 
 
+def load_key(path):
+    path = Path(path)
+    data = path.read_bytes()
+    if path.suffix == ".dpapi":
+        if os.name != "nt":
+            raise UpdateError("Для подписи нужен Windows-профиль владельца ключа")
+        import win32crypt
+
+        data = win32crypt.CryptUnprotectData(data, None, None, None, 1)[1]
+    key = serialization.load_pem_private_key(data, password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise UpdateError("Требуется ключ Ed25519")
+    return key
+
+
 def sign_release(key_path, version, base_url, files, output):
     version_tuple(version)
     valid_url(base_url)
-    key = serialization.load_pem_private_key(Path(key_path).read_bytes(), password=None)
-    if not isinstance(key, Ed25519PrivateKey):
-        raise UpdateError("Требуется ключ Ed25519")
+    key = load_key(key_path)
     entries = []
     for path in map(Path, files):
         digest = hashlib.sha256()

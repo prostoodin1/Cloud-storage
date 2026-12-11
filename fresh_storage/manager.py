@@ -228,8 +228,15 @@ class ServerController:
             else:
                 kwargs["start_new_session"] = True
             with log.open("ab", buffering=0) as stream:
+                program = sys.executable
+                if getattr(sys, "frozen", False):
+                    from .deployment import executable, installation_root, read_pointer
+
+                    installed = installation_root()
+                    if installed:
+                        program = str(executable(installed, read_pointer(installed)))
                 process = subprocess.Popen(
-                    [sys.executable]
+                    [program]
                     + ([] if getattr(sys, "frozen", False) else ["-m", "fresh_storage"])
                     + [
                         "--config",

@@ -50,23 +50,26 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 Name: "panelautostart"; Description: "Открывать панель при входе в Windows (сервер запускается отдельно)"; Flags: unchecked
 
 [Files]
-Source: "{#BundleDir}\*"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: server
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Excludes: "components\*"; Flags: onlyifdoesntexist recursesubdirs createallsubdirs; Components: server
+Source: "{#BundleDir}\*"; DestDir: "{app}\versions\{#AppVersion}"; Excludes: "components\*"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: server
 Source: "{#ZrokBinary}"; DestDir: "{app}\versions\{#AppVersion}\components"; DestName: "zrok2.exe"; Flags: ignoreversion; Components: zrok
 Source: "..\fresh_storage\zrok-LICENSE.txt"; DestDir: "{app}\versions\{#AppVersion}\components"; Flags: ignoreversion; Components: zrok
 Source: "INSTALL-NOTES.txt"; DestDir: "{app}\versions\{#AppVersion}"; Flags: ignoreversion
+Source: "installation.json"; DestDir: "{app}"; DestName: ".installation.json"; Flags: onlyifdoesntexist
+Source: "..\build\current.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Cloud Storage"; Filename: "{app}\versions\{#AppVersion}\CloudStorage.exe"; WorkingDir: "{localappdata}\CloudStorageFresh"
-Name: "{autodesktop}\Cloud Storage"; Filename: "{app}\versions\{#AppVersion}\CloudStorage.exe"; WorkingDir: "{localappdata}\CloudStorageFresh"; Tasks: desktopicon
+Name: "{group}\Cloud Storage"; Filename: "{app}\CloudStorage.exe"; WorkingDir: "{localappdata}\CloudStorageFresh"
+Name: "{autodesktop}\Cloud Storage"; Filename: "{app}\CloudStorage.exe"; WorkingDir: "{localappdata}\CloudStorageFresh"; Tasks: desktopicon
 
 [Dirs]
 Name: "{localappdata}\CloudStorageFresh"; Flags: uninsneveruninstall
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CloudStorageFreshPanel"; ValueData: """{app}\versions\{#AppVersion}\CloudStorage.exe"""; Tasks: panelautostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CloudStorageFreshPanel"; ValueData: """{app}\CloudStorage.exe"""; Tasks: panelautostart; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "CloudStorageFreshPanel"; Tasks: not panelautostart; Flags: deletevalue
 
 [Run]
-Filename: "{app}\versions\{#AppVersion}\CloudStorage.exe"; Description: "Открыть панель Cloud Storage"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\CloudStorage.exe"; Description: "Открыть панель Cloud Storage"; Flags: postinstall nowait skipifsilent
 
 ; There is intentionally no deletion of server state, user files, or prior version folders.

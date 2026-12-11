@@ -23,6 +23,7 @@ from .control import atomic_json
 PRODUCT = "cloud-storage-fresh"
 MAX_MANIFEST = 256 * 1024
 MAX_FILE = 8 * 1024**3
+BUILTIN_CHANNEL = Path(__file__).with_name("update-channel.json")
 
 
 class UpdateError(RuntimeError):
@@ -92,14 +93,17 @@ class UpdateClient:
 
     @classmethod
     def from_config(cls, config):
-        path = Path(config).resolve().parent / "update-source.json"
+        profile = Path(config).resolve().parent
+        path = profile / "update-source.json"
+        if not path.exists():
+            path = BUILTIN_CHANNEL
         if not path.exists():
             return None
         try:
             if path.stat().st_size > 8192:
                 raise ValueError
             data = json.loads(path.read_text(encoding="utf-8-sig"))
-            return cls(data["manifest_url"], data["public_key"], path.parent / ".updates")
+            return cls(data["manifest_url"], data["public_key"], profile / ".updates")
         except (OSError, ValueError, TypeError, KeyError):
             raise UpdateError("Не удалось прочитать update-source.json") from None
 

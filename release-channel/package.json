@@ -1,0 +1,6 @@
+{
+  "name": "cloud-storage-update-channel",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

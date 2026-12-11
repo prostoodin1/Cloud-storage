@@ -73,6 +73,8 @@ def create_app(settings, mailer):
     async def maintenance():
         while True:
             await asyncio.sleep(30)
+            if app.state.update_gate.snapshot()["paused"]:
+                continue
             try:
                 await asyncio.to_thread(files.maintain)
             except (OSError, sqlite3.Error):
@@ -82,7 +84,8 @@ def create_app(settings, mailer):
     @asynccontextmanager
     async def lifespan(app):
         with files.pool.leases():
-            await asyncio.to_thread(files.recover)
+            if not getattr(app.state, "update_probe", False):
+                await asyncio.to_thread(files.recover)
             factory = getattr(app.state, "control_factory", None)
             mesh = getattr(app.state, "mesh_node", None)
             control, cleaner = None, None
@@ -111,6 +114,10 @@ def create_app(settings, mailer):
     web = Path(__file__).parent / "web"
 
     app.add_middleware(SecurityMiddleware, settings=settings)
+    from .update_gate import UpdateGate, UpdateGateMiddleware
+
+    app.state.update_gate = UpdateGate()
+    app.add_middleware(UpdateGateMiddleware, gate=app.state.update_gate)
 
     @app.exception_handler(ClientDisconnect)
     async def disconnected(request, exc):

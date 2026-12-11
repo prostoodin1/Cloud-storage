@@ -12,11 +12,18 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Сборка программы завершилась ошибкой.' }
     }
     $bundle = Join-Path $PSScriptRoot 'dist/CloudStorage'
+    @{ format = 1; version = $version } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'build/current.json') -Encoding UTF8
     $zrokBinary = Join-Path $PSScriptRoot '.tools/zrok2/2.0.12/zrok2.exe'
     if (-not (Test-Path -LiteralPath $zrokBinary)) { throw 'Подготовьте проверенный zrok2 в .tools/zrok2/2.0.12/zrok2.exe.' }
     $actual = (Get-FileHash -LiteralPath $zrokBinary -Algorithm SHA256).Hash.ToLowerInvariant()
     $expected = (& $python -c 'from fresh_storage.zrok import BINARY_SHA; print(BINARY_SHA)').Trim()
     if ($actual -ne $expected) { throw 'Контрольная сумма zrok2 не совпадает.' }
+    $componentDirectory = Join-Path $bundle 'components'
+    New-Item -ItemType Directory -Path $componentDirectory -Force | Out-Null
+    Copy-Item -LiteralPath $zrokBinary -Destination (Join-Path $componentDirectory 'zrok2.exe')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fresh_storage/zrok-LICENSE.txt') -Destination (Join-Path $componentDirectory 'zrok-LICENSE.txt')
+    & $python -c 'import sys,zipfile; from pathlib import Path; root=Path(sys.argv[1]); out=Path(sys.argv[2]); z=zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3); [z.write(p,p.relative_to(root).as_posix()) for p in sorted(root.rglob("*")) if p.is_file()]; z.close()' $bundle (Join-Path $PSScriptRoot "dist/CloudStorage-Update-$version-windows-x64.zip")
+    if ($LASTEXITCODE -ne 0) { throw 'Сборка пакета обновления завершилась ошибкой.' }
     & $InnoCompiler "/DAppVersion=$version" "/DBundleDir=$bundle" "/DZrokBinary=$zrokBinary" packaging/CloudStorageFresh.iss
     if ($LASTEXITCODE -ne 0) { throw 'Сборка установщика завершилась ошибкой.' }
     Get-FileHash -LiteralPath (Join-Path $PSScriptRoot "dist/CloudStorage-Setup-$version.exe") -Algorithm SHA256

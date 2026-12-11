@@ -5,10 +5,12 @@ import threading
 import time
 
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, LoadingIndicator, ProgressBar, Static
 
+from .deployment import package_name
 from .updates import UpdateCancelled, UpdateError
 
 
@@ -20,7 +22,8 @@ def size(value):
 
 
 class UpdateScreen(ModalScreen):
-    BINDINGS = [("escape", "close", "Позже")]
+    BINDINGS = [("escape", "close", "Позже"), ("q", "close", "Закрыть"),
+                Binding("ctrl+q", "close", show=False, priority=True)]
     DEFAULT_CSS = """
     UpdateScreen { align: center middle; background: #000000aa; }
     #update-box { width: 90; max-width: 95%; max-height: 95%; height: auto;
@@ -36,13 +39,19 @@ class UpdateScreen(ModalScreen):
     #update-result.error, .update-bytes.error { color: #ff6b6b; }
     #update-buttons { height: auto; min-height: 3; margin-top: 1; }
     #update-buttons Button { margin-right: 1; }
+    #update-install { display: none; }
+    #update-reopen, #install-activity { display: none; }
+    #install-activity { height: 1; color: #bdf05b; }
     """
 
-    def __init__(self, client, release):
+    def __init__(self, client, release, apply_update=None):
         super().__init__()
         self.client, self.release = client, release
         self.cancel = threading.Event()
         self.downloading = False
+        self.applying = False
+        self.apply_update = apply_update
+        self.directory = None
         self.rows = {item.name: index for index, item in enumerate(release.files)}
 
     def compose(self) -> ComposeResult:
@@ -56,8 +65,11 @@ class UpdateScreen(ModalScreen):
                 yield ProgressBar(total=max(1, item.size), show_eta=False, id=f"bar-{index}", classes="update-bar")
                 yield Static(f"Ожидает · 0 Б / {size(item.size)}", id=f"bytes-{index}", classes="update-bytes")
             yield Static("Подпись списка проверена. Каждый файл будет проверен по SHA-256.", id="update-result", markup=False)
+            yield LoadingIndicator(id="install-activity")
             with Horizontal(id="update-buttons"):
                 yield Button("Скачать обновление", id="update-download", variant="primary")
+                yield Button("Установить", id="update-install", variant="primary")
+                yield Button("Новая панель", id="update-reopen", variant="primary")
                 yield Button("Позже", id="update-close")
 
     def progress(self, item, phase, received, speed):
@@ -81,6 +93,8 @@ class UpdateScreen(ModalScreen):
         self.query_one(f"#bytes-{index}", Static).set_class(phase == "failed", "error")
 
     def action_close(self):
+        if self.applying:
+            return  # Complete the commit or rollback before leaving this dialog.
         if self.downloading:
             self.cancel.set()
             self.query_one("#update-result", Static).update("Отменяю загрузку…")
@@ -95,6 +109,14 @@ class UpdateScreen(ModalScreen):
         event.stop()
         if event.button.id == "update-close":
             self.action_close()
+        elif event.button.id == "update-reopen":
+            self.app.exit(result="restart")
+        elif event.button.id == "update-install" and not self.applying:
+            self.applying = True
+            self.query_one("#install-activity", LoadingIndicator).display = True
+            event.button.disabled = True
+            self.query_one("#update-close", Button).disabled = True
+            self.run_worker(self.install(), group="update-install", exclusive=True)
         elif event.button.id == "update-download" and not self.downloading:
             self.downloading = True
             self.cancel.clear()
@@ -118,11 +140,14 @@ class UpdateScreen(ModalScreen):
                 self.app.call_from_thread(self.progress, item, phase, received, speed)
 
         try:
-            await asyncio.to_thread(self.client.download, self.release, report, self.cancel)
+            self.directory = await asyncio.to_thread(self.client.download, self.release, report, self.cancel)
             self.query_one("#update-result", Static).update(
                 "✓ Все файлы получены и проверены. Обновление подготовлено; текущая версия не заменялась."
             )
             self.query_one("#update-download", Button).display = False
+            self.query_one("#update-install", Button).display = bool(
+                self.apply_update and any(item.name == package_name(self.release.version) for item in self.release.files)
+            )
         except UpdateCancelled:
             self.query_one("#update-result", Static).update("Загрузка отменена. Рабочая версия не изменена.")
         except UpdateError as error:
@@ -140,3 +165,42 @@ class UpdateScreen(ModalScreen):
                 self.query_one("#update-download", Button).disabled = False
                 close = self.query_one("#update-close", Button)
                 close.disabled, close.label = False, "Закрыть"
+
+    async def install(self):
+        labels = {
+            "preparing": "Проверяю пакет и место для новой версии…",
+            "draining": "Завершаю текущие запросы. Новые временно не принимаются…",
+            "stopping": "Останавливаю прежний процесс…",
+            "backing_up": "Сохраняю базу, настройки и идентичность…",
+            "backed_up": "Резервная копия проверена…",
+            "probing": "Проверяю новую версию с закрытым доступом к данным…",
+            "committed": "Переключаю программу и открываю доступ…",
+            "complete": "✓ Обновление установлено. Откройте новую панель, чтобы обновить её интерфейс.",
+            "rolling_back": "Возвращаю прежнюю версию и настройки…",
+            "rolled_back": "Предыдущая версия восстановлена.",
+            "rollback_failed": "! Восстановление требует внимания; резервная копия сохранена.",
+        }
+
+        def display(phase):
+            if self.is_mounted:
+                self.query_one("#update-result", Static).update(labels.get(phase, phase))
+
+        def report(phase):
+            try:
+                self.app.call_from_thread(display, phase)
+            except RuntimeError:
+                pass  # Finish the transaction even if the terminal has been closed.
+
+        try:
+            await asyncio.to_thread(self.apply_update, self.release, self.directory, report)
+            self.query_one("#update-install", Button).display = False
+            self.query_one("#update-reopen", Button).display = True
+        except UpdateError as error:
+            self.query_one("#update-result", Static).update("! " + str(error))
+            self.query_one("#update-result", Static).add_class("error")
+        finally:
+            self.applying = False
+            if self.is_mounted:
+                self.query_one("#install-activity", LoadingIndicator).display = False
+                self.query_one("#update-close", Button).disabled = False
+                self.query_one("#update-install", Button).disabled = False

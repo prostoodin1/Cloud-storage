@@ -8,7 +8,7 @@ import socket
 import sqlite3
 import stat
 import uuid
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from . import __version__
@@ -87,9 +87,9 @@ def assert_stopped(state, port):
             raise UpdateError("Порт сервера ещё занят: обновление не начато") from None
 
 
-def snapshot(controller):
+def snapshot(controller, *, _locked=False):
     """Call only after draining/stopping the server; serialize with normal start."""
-    with controller.launch_guard():
+    with nullcontext() if _locked else controller.launch_guard():
         settings, _, port, _ = controller.profile()
         state = settings.directory.resolve()
         assert_stopped(state, port)
@@ -159,10 +159,10 @@ def verify_snapshot(controller, folder):
         raise UpdateError("Резервная копия повреждена; восстановление не выполнялось") from None
 
 
-def restore(controller, folder):
+def restore(controller, folder, *, _locked=False):
     """Restore only private metadata/config. Retain failed metadata for diagnosis."""
     folder = Path(folder).resolve()
-    with controller.launch_guard():
+    with nullcontext() if _locked else controller.launch_guard():
         data = verify_snapshot(controller, folder)
         state = Path(data["state"])
         assert_stopped(state, data["port"])

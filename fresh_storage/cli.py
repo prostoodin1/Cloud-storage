@@ -111,6 +111,12 @@ def main():
             from .mesh import MeshNode
 
             app.state.mesh_node = MeshNode(settings.mesh_config, port)
+        elif host == "127.0.0.1":
+            from .membership import AutomaticMesh
+
+            app.state.mesh_node = AutomaticMesh(
+                settings.directory / ".server" / "network", settings.mesh_network, port
+            )
         if tunnel:
             app.state.public_tunnel = tunnel
     except (EOFError, KeyboardInterrupt):

@@ -171,6 +171,7 @@ class MemberServer(asyncssh.SSHServer):
         self.node = node
         self.connection = None
         self.listener = None
+        self.enrolling = False
 
     def connection_made(self, connection):
         self.connection = connection
@@ -186,6 +187,9 @@ class MemberServer(asyncssh.SSHServer):
         for ident, (connection, _) in list(self.node.advertised.items()):
             if connection is self.connection:
                 self.node.advertised.pop(ident, None)
+        for ident, connection in list(self.node.helpers.items()):
+            if connection is self.connection:
+                self.node.helpers.pop(ident, None)
 
     def begin_auth(self, username):
         return True
@@ -200,10 +204,24 @@ class MemberServer(asyncssh.SSHServer):
             and key == self.node.ca
         )
 
+    def validate_public_key(self, username, key):
+        # SSH proves possession of this key before allowing the enrollment command.
+        from .membership import identity_id
+
+        self.enrolling = bool(
+            self.node.enrollment
+            and username == "enroll-" + identity_id(key)
+            and key.get_algorithm() == "ssh-ed25519"
+        )
+        if self.enrolling:
+            self.connection.set_extra_info(enrollment_key=key)
+        return self.enrolling
+
     def server_requested(self, listen_host, listen_port):
         owner = self.connection.get_extra_info("username")
         if (
-            not self.node.help_network
+            self.enrolling
+            or not self.node.help_network
             or self.listener
             or listen_host != owner + SUFFIX
             or listen_port != 443
@@ -215,12 +233,34 @@ class MemberServer(asyncssh.SSHServer):
         return self.listener
 
     def connection_requested(self, host, port, orig_host, orig_port):
+        if self.enrolling:
+            return False
         if host == "cloud-storage" and port == 80 and self.node.backend_port:
             return self.connection.forward_connection("127.0.0.1", self.node.backend_port)
         target = host.removesuffix(SUFFIX)
         if host != target + SUFFIX or port != 443 or not NODE.fullmatch(target):
             return False
         owner = self.node.owners.get(target)
+        gateway = None
+        if not owner:
+            # A private helper can carry opaque traffic back to an entry point.
+            # Never recursively route through another virtual helper (no loops).
+            candidates = [
+                (ident, link)
+                for ident, link in self.node.links.items()
+                if ident not in self.node.virtual
+                and target in self.node.relay_status.get(ident, {}).get("owners", [])
+            ]
+            candidates.sort(
+                key=lambda item: (
+                    self.node.relay_status.get(item[0], {}).get("active_transfers", 0),
+                    hashlib.sha256((self.node.id + target + item[0]).encode()).digest(),
+                )
+            )
+            gateway, owner = next(
+                (item for item in candidates),
+                (None, None),
+            )
         if (
             not owner
             or not self.node.help_network
@@ -234,6 +274,7 @@ class MemberServer(asyncssh.SSHServer):
                 writer.close()
                 return
             self.node.active += 1
+            self.node.forwarding[target] = {"gateway": gateway}
             remote_writer = None
             try:
                 remote_reader, remote_writer = await asyncio.wait_for(
@@ -252,13 +293,14 @@ class MemberServer(asyncssh.SSHServer):
 
 
 class MeshNode:
-    def __init__(self, config, backend_port=None):
+    def __init__(self, config, backend_port=None, enrollment=None):
         self.config = Path(config).resolve()
         value = json.loads(self.config.read_text(encoding="utf-8"))
         self.folder, self.id = self.config.parent, value["id"]
         if value.get("format") != 1 or not NODE.fullmatch(self.id):
             raise ValueError("Invalid mesh configuration")
         self.backend_port = backend_port
+        self.enrollment = enrollment
         self.host, self.port = value.get("listen_host", "127.0.0.1"), value.get("listen_port", 0)
         if type(self.port) is not int or not 0 <= self.port <= 65535:
             raise ValueError("Invalid mesh listener")
@@ -290,6 +332,9 @@ class MeshNode:
             value.get("relay_daily_bytes", 1024**3),
         )
         self.owners, self.links, self.incoming = {}, {}, set()
+        self.helpers, self.virtual = {}, {}
+        self.forwarding = {}
+        self.virtual_enabled = value.get("virtual_helpers", False)
         self.relay_status = {}
         self.advertised, self.endpoints = {}, {endpoint.id: endpoint for endpoint in self.seeds}
         self.tasks, self.flows = set(), set()
@@ -312,6 +357,11 @@ class MeshNode:
         )
 
     async def connect(self, endpoint, tunnel=None):
+        via = self.virtual.get(endpoint.id)
+        if via:
+            tunnel = self.links.get(via)
+            if not tunnel or tunnel.is_closed():
+                raise ConnectionError("Helper gateway disconnected")
         return await asyncssh.connect(
             endpoint.host,
             endpoint.port,
@@ -319,6 +369,14 @@ class MeshNode:
             tunnel=tunnel,
             **self.client_options(),
         )
+
+    @staticmethod
+    async def close_connection(connection):
+        connection.close()
+        try:
+            await asyncio.wait_for(connection.wait_closed(), 2)
+        except TimeoutError:
+            connection.abort()
 
     async def start(self):
         self.listener = await asyncssh.create_server(
@@ -343,6 +401,28 @@ class MeshNode:
     async def process(self, process):
         # A control-plane command only. Never invoke a shell or accept file paths.
         command = process.command or ""
+        username = process.get_extra_info("username")
+        if username.startswith("enroll-"):
+            if command != "mesh-enroll" or not self.enrollment:
+                process.exit(1)
+                return
+            try:
+                key = process.channel.get_connection().get_extra_info("enrollment_key")
+                peer = process.get_extra_info("peername")[0]
+                value = self.enrollment.issue(key, peer)
+                process.stdout.write(json.dumps(value) + "\n")
+                process.exit(0)
+            except (ValueError, OSError):
+                process.exit(1)
+            return
+        if command == "mesh-help":
+            connection = process.channel.get_connection()
+            if self.owners.get(username) is connection:
+                self.helpers[username] = connection
+                process.exit(0)
+            else:
+                process.exit(1)
+            return
         if command.startswith("mesh-announce ") and len(command) < 1024:
             try:
                 endpoint = Endpoint.parse(json.loads(command[14:]))
@@ -363,6 +443,7 @@ class MeshNode:
                     "id": self.id,
                     "owners": sorted(self.owners),
                     "peers": peers[:128],
+                    "virtual_peers": sorted(self.helpers)[:128],
                     "help_network": self.help_network,
                     "budget_available": self.budget.available(),
                     "relay_bytes_today": self.budget.used,
@@ -396,6 +477,37 @@ class MeshNode:
             self.endpoints[endpoint.id] = endpoint
             self.tasks.add(asyncio.create_task(self.maintain(endpoint)))
 
+    async def discover_helpers(self, value, gateway):
+        if not self.virtual_enabled or gateway in self.virtual:
+            return
+        available = set(i for i in value.get("virtual_peers", [])[:128] if isinstance(i, str))
+        for ident in available:
+            previous = self.virtual.get(ident)
+            if previous and previous != gateway:
+                link = self.links.get(previous)
+                if not link or link.is_closed():
+                    self.virtual[ident] = gateway
+        for ident, via in list(self.virtual.items()):
+            if via == gateway and ident not in available:
+                self.virtual.pop(ident, None)
+                self.endpoints.pop(ident, None)
+        candidates = [
+            i
+            for i in value.get("virtual_peers", [])[:128]
+            if isinstance(i, str)
+            and NODE.fullmatch(i)
+            and i != self.id
+            and i not in self.revoked
+            and i not in self.endpoints
+        ]
+        candidates.sort(key=lambda i: hashlib.sha256((self.id + i).encode()).digest())
+        for ident in candidates:
+            if len(self.endpoints) >= 8:
+                break
+            self.virtual[ident] = gateway
+            endpoint = Endpoint(ident, ident + SUFFIX, 443)
+            self.endpoints[ident] = endpoint
+
     async def maintain(self, endpoint):
         delay = 0.2
         failures = 0
@@ -403,11 +515,13 @@ class MeshNode:
             connection = None
             try:
                 connection = await self.connect(endpoint)
-                if self.backend_port:
+                if self.backend_port or (self.help_network and self.virtual_enabled):
                     await connection.forward_remote_port(
                         self.id + SUFFIX, 443, "127.0.0.1", self.port
                     )
                 self.links[endpoint.id] = connection
+                if self.help_network and self.virtual_enabled and endpoint.id not in self.virtual:
+                    await connection.run("mesh-help", check=True, timeout=5)
                 failures = 0
                 if self.advertise and self.help_network:
                     await connection.run(
@@ -419,6 +533,7 @@ class MeshNode:
                     status = json.loads(result.stdout)
                     self.relay_status[endpoint.id] = status
                     await self.discover(status)
+                    await self.discover_helpers(status, endpoint.id)
                     await asyncio.sleep(2)
             except (OSError, asyncssh.Error, TimeoutError, ValueError, KeyError, TypeError):
                 pass
@@ -433,6 +548,7 @@ class MeshNode:
                 failures += 1
                 if failures >= 3 and endpoint not in self.seeds:
                     self.endpoints.pop(endpoint.id, None)
+                    self.virtual.pop(endpoint.id, None)
                     return
                 self.reconnects += 1
                 await asyncio.sleep(delay)
@@ -467,12 +583,12 @@ class MeshNode:
         """Authenticate the OWNER even when an authenticated relay carries the bytes."""
         if not NODE.fullmatch(target) or target in self.revoked:
             raise ValueError("Invalid or revoked owner")
-        direct = direct or self.endpoints.get(target)
+        direct = direct or (self.endpoints.get(target) if target not in self.virtual else None)
         if direct:
             if direct.id != target:
                 raise ValueError("Direct endpoint identity mismatch")
             try:
-                return await self.connect(direct), "direct"
+                return await asyncio.wait_for(self.connect(direct), 12), "direct"
             except (OSError, asyncssh.Error, TimeoutError):
                 pass
 
@@ -482,19 +598,43 @@ class MeshNode:
             load = status.get("active_transfers", 0) / max(1, status.get("max_transfers", 8))
             # Stable distribution across clients, without putting all traffic on seed #1.
             spread = hashlib.sha256((self.id + target + ident).encode()).digest()
-            return (load, spread)
+            return (ident not in self.virtual, load, spread)
 
-        for ident, link in sorted(list(self.links.items()), key=rank):
+        candidates = dict(self.links)
+        candidates.update({ident: None for ident in self.virtual})
+        for ident, link in sorted(candidates.items(), key=rank):
+            if ident == target:
+                continue
             if not self.relay_status.get(ident, {}).get("budget_available", True):
                 continue
+            helper = None
             try:
-                connection = await asyncssh.connect(
-                    target + SUFFIX, 443, tunnel=link, **self.client_options()
+                if ident in self.virtual:
+                    helper = await asyncio.wait_for(self.connect(self.endpoints[ident]), 12)
+                    link = helper
+                connection = await asyncio.wait_for(
+                    asyncssh.connect(target + SUFFIX, 443, tunnel=link, **self.client_options()), 12
                 )
+                if helper:
+
+                    async def release(inner=connection, outer=helper):
+                        try:
+                            await inner.wait_closed()
+                        finally:
+                            inner.close()
+                            await self.close_connection(outer)
+
+                    task = asyncio.create_task(release())
+                    self.tasks.add(task)
+                    task.add_done_callback(self.tasks.discard)
+                    helper = None
                 return connection, ident
             except (OSError, asyncssh.Error, TimeoutError) as error:
                 LOG.debug("Route failed: %s", type(error).__name__)
                 continue
+            finally:
+                if helper:
+                    await self.close_connection(helper)
         raise ConnectionError("No authenticated route to owner")
 
     def snapshot(self):
@@ -502,6 +642,15 @@ class MeshNode:
             "id": self.id,
             "status": "connected" if self.links else "waiting",
             "relays": sorted(self.links),
+            "routes": {
+                ident: {
+                    "kind": "via_gateway" if ident in self.virtual else "direct",
+                    "gateway": self.virtual.get(ident),
+                }
+                for ident in self.links.keys() | self.virtual.keys()
+            },
+            "available_helpers": sorted(self.helpers),
+            "forwarding": dict(self.forwarding),
             "served_nodes": sorted(self.owners),
             "help_network": self.help_network,
             "active_transfers": self.active,

@@ -120,13 +120,17 @@ class ServerController:
                 "network": self.network_cached(),
             }
         settings, _, port, mail = self.profile()
-        mesh_policy = None
-        if settings.mesh_config:
-            policy = json.loads(settings.mesh_config.read_text(encoding="utf-8"))
-            mesh_policy = {
-                key: policy.get(key)
-                for key in ["help_network", "relay_bytes_per_second", "relay_daily_bytes"]
-            }
+        mesh_policy = {
+            "help_network": True,
+            "relay_bytes_per_second": 2 * 1024**2,
+            "relay_daily_bytes": 1024**3,
+        }
+        mesh_path = (
+            settings.mesh_config or settings.directory / ".server" / "network" / "network.json"
+        )
+        if mesh_path.exists():
+            policy = json.loads(mesh_path.read_text(encoding="utf-8"))
+            mesh_policy.update({key: policy[key] for key in mesh_policy if key in policy})
         try:
             value = self.request("/status")
         except (OSError, ValueError, ConnectionError):
@@ -266,8 +270,9 @@ class ServerController:
 
     def save_mesh(self, enabled, rate_mib, daily_gib):
         settings, *_ = self.profile()
-        if not settings.mesh_config:
-            raise ValueError("Установка ещё не зарегистрирована в общей сети.")
+        mesh_path = (
+            settings.mesh_config or settings.directory / ".server" / "network" / "network.json"
+        )
         if (
             type(enabled) is not bool
             or type(rate_mib) is not int
@@ -278,13 +283,13 @@ class ServerController:
             raise ValueError("Укажите скорость 1–1024 МиБ/с и неотрицательный дневной лимит ГиБ.")
         database = Database(settings.directory / ".server" / "storage.sqlite3")
         with VolumePool(settings.directory, settings.storage_directories, database).leases():
-            value = json.loads(settings.mesh_config.read_text(encoding="utf-8"))
+            value = json.loads(mesh_path.read_text(encoding="utf-8")) if mesh_path.exists() else {}
             value.update(
                 help_network=enabled,
                 relay_bytes_per_second=rate_mib * 1024**2,
                 relay_daily_bytes=daily_gib * 1024**3,
             )
-            atomic_json(settings.mesh_config, value)
+            atomic_json(mesh_path, value)
         self.event("Обновлены лимиты помощи общей сети.")
 
     def save_access(self, origin, signup, quota_gb, mail_config=None, port=None):

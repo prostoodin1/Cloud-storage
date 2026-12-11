@@ -61,6 +61,77 @@ def wait_stopped(controller):
     pytest.fail("Managed process did not shut down gracefully")
 
 
+def test_installed_server_automatically_enrolls_and_rejoins(managed):
+    from fresh_storage.membership import AutomaticMesh, EnrollmentAuthority
+    from fresh_storage.mesh import MeshNode, create_authority, issue_member
+
+    async def scenario():
+        root = managed.config.parent
+        authority, entry = root / "operator", root / "entry"
+        create_authority(authority)
+        issue_member(authority, entry)
+        seed = await MeshNode(
+            entry / "network.json", enrollment=EnrollmentAuthority(authority)
+        ).start()
+        directory = root / "directory.json"
+        directory.write_text(
+            json.dumps(
+                {
+                    "format": 1,
+                    "authority": (authority / "authority.pub").read_text(),
+                    "seeds": [{"id": seed.id, "host": "127.0.0.1", "port": seed.port}],
+                    "allow_private_peers": True,
+                }
+            )
+        )
+        profile = json.loads(managed.config.read_text())
+        profile["mesh_network"] = str(directory)
+        managed.config.write_text(json.dumps(profile))
+        client = await AutomaticMesh(root / "client", directory).start()
+
+        async def online():
+            async with asyncio.timeout(25):
+                while True:
+                    status = await asyncio.to_thread(managed.snapshot)
+                    mesh = status.get("mesh") or {}
+                    if mesh.get("status") == "connected" and mesh.get("enrollment") == "ready":
+                        return mesh
+                    await asyncio.sleep(0.1)
+
+        try:
+            await asyncio.to_thread(managed.start)
+            first = await online()
+            async with asyncio.timeout(15):
+                while not client.links:
+                    await asyncio.sleep(0.1)
+            connection, _ = await client.open_owner(first["id"])
+            try:
+                reader, writer = await connection.open_connection("cloud-storage", 80)
+                writer.write(
+                    f"GET /health HTTP/1.1\r\nHost: {profile['public_url'].split('://')[1]}\r\nConnection: close\r\n\r\n".encode()
+                )
+                await writer.drain()
+                assert b"200 OK" in await asyncio.wait_for(reader.read(), 10)
+                writer.close()
+            finally:
+                connection.close()
+                await connection.wait_closed()
+            await asyncio.to_thread(managed.stop)
+            await asyncio.to_thread(wait_stopped, managed)
+            await asyncio.to_thread(managed.start)
+            second = await online()
+            assert second["id"] == first["id"]
+            assert not (root / "state" / ".server" / "network" / "authority.key").exists()
+        finally:
+            if managed.runtime():
+                await asyncio.to_thread(managed.stop)
+                await asyncio.to_thread(wait_stopped, managed)
+            await client.close()
+            await seed.close()
+
+    asyncio.run(scenario())
+
+
 def test_background_server_survives_creator_process_exit_and_control_is_private(managed):
     code = "from fresh_storage.manager import ServerController; from pathlib import Path; import sys; ServerController(Path(sys.argv[1])).start()"
     result = subprocess.run(

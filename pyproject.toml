@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloud-storage-fresh"
-version = "0.6.0"
+version = "0.7.0"
 description = "A simple private file server and website"
 requires-python = ">=3.11"
 dependencies = [
@@ -27,7 +27,7 @@ cloud-storage-site = "fresh_storage.cli:main"
 include = ["fresh_storage*"]
 
 [tool.setuptools.package-data]
-fresh_storage = ["web/*", "web/hash/*"]
+fresh_storage = ["web/*", "web/hash/*", "mesh-network.json"]
 "fresh_storage.netlab" = ["web/*"]
 
 [tool.pytest.ini_options]

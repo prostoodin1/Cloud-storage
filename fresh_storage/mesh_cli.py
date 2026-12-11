@@ -7,16 +7,18 @@ from pathlib import Path
 
 from .control import atomic_json
 from .database import Database
+from .membership import EnrollmentAuthority
 from .mesh import Endpoint, MeshNode, create_authority, issue_member
 from .profile import load_profile, stored_path
 from .volumes import VolumePool
 
 
 async def run(args):
-    node = MeshNode(args.member / "network.json")
+    authority = EnrollmentAuthority(args.authority) if args.action == "bootstrap" else None
+    node = MeshNode(args.member / "network.json", enrollment=authority)
     await node.start()
     try:
-        if args.action == "relay":
+        if args.action in {"relay", "bootstrap"}:
             print(json.dumps(node.snapshot(), ensure_ascii=False), flush=True)
             await asyncio.Event().wait()
         else:
@@ -64,6 +66,15 @@ def main():
     attach = commands.add_parser("attach")
     attach.add_argument("--config", type=Path, required=True)
     attach.add_argument("--member", type=Path, required=True)
+    bootstrap = commands.add_parser(
+        "bootstrap", help="Начальный узел с автоматической регистрацией установок"
+    )
+    bootstrap.add_argument("--authority", type=Path, required=True)
+    bootstrap.add_argument("--member", type=Path, required=True)
+    bootstrap.add_argument("--public-host", required=True)
+    bootstrap.add_argument("--host", default="0.0.0.0")
+    bootstrap.add_argument("--port", type=int, default=2222)
+    bootstrap.add_argument("--directory", type=Path, required=True)
     for action in ("relay", "connect"):
         sub = commands.add_parser(action)
         sub.add_argument("--member", type=Path, required=True)
@@ -73,7 +84,34 @@ def main():
             sub.add_argument("--direct-host")
             sub.add_argument("--direct-port", type=int, default=443)
     args = parser.parse_args()
-    if args.action == "init":
+    if args.action == "bootstrap":
+        if not (args.authority / "authority.key").exists():
+            create_authority(args.authority)
+        config = args.member / "network.json"
+        if not config.exists():
+            issue_member(args.authority, args.member)
+        value = json.loads(config.read_text(encoding="utf-8"))
+        endpoint = Endpoint.parse({"id": value["id"], "host": args.public_host, "port": args.port})
+        value.update(
+            listen_host=args.host,
+            listen_port=args.port,
+            advertise=vars(endpoint),
+            virtual_helpers=True,
+        )
+        atomic_json(config, value)
+        atomic_json(
+            args.directory,
+            {
+                "format": 1,
+                "authority": (args.authority / "authority.pub").read_text(),
+                "seeds": [vars(endpoint)],
+            },
+        )
+        try:
+            asyncio.run(run(args))
+        except KeyboardInterrupt:
+            pass
+    elif args.action == "init":
         create_authority(args.authority)
     elif args.action == "issue":
         print(issue_member(args.authority, args.member))

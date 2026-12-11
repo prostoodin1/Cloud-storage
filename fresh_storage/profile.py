@@ -40,6 +40,9 @@ def load_profile(path):
         mesh_config=path_from(value["mesh_config"], path.parent)
         if value.get("mesh_config")
         else None,
+        mesh_network=path_from(value["mesh_network"], path.parent)
+        if value.get("mesh_network")
+        else None,
     )
     port = value.get("port", 8800)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:

@@ -324,7 +324,7 @@ class ServerPanel(App):
             network = value.get("network", {})
             mesh = value.get("mesh")
             self.query_one("#home-mesh", Static).update(
-                f"Общая сеть: {'подключён' if mesh['status'] == 'connected' else 'ожидаю узлы'} · связей {len(mesh['relays'])} · обслуживаю {len(mesh['served_nodes'])} узлов\nПомощь сети: {human_size(mesh['relay_bytes_today'])} / {human_size(mesh['relay_daily_limit'])} за день · предел {human_size(mesh['relay_bytes_per_second'])}/с"
+                f"Общая сеть: {'подключён' if mesh['status'] == 'connected' else 'начальные узлы не опубликованы' if mesh['status'] == 'unconfigured' else 'подключаюсь автоматически'} · связей {len(mesh['relays'])} · обслуживаю {len(mesh['served_nodes'])} узлов\nПомощь сети: {human_size(mesh['relay_bytes_today'])} / {human_size(mesh['relay_daily_limit'])} за день · предел {human_size(mesh['relay_bytes_per_second'])}/с"
                 if mesh
                 else ""
             )

@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from fresh_storage.control import atomic_json
+from fresh_storage.membership import identity_id, prepare_identity
 from fresh_storage.mesh import create_authority, issue_member
 
 from .topology import NETWORKS, make_devices
@@ -219,7 +220,11 @@ class Fabric:
             )
             self.shape(device)
             folder = self.root / device["id"]
-            device["mesh_id"] = issue_member(self.root / "operator", folder)
+            device["mesh_id"] = (
+                issue_member(self.root / "operator", folder)
+                if device["role"] == "relay"
+                else identity_id(prepare_identity(folder))
+            )
             device["netns"] = command(
                 "readlink", "/proc/self/ns/net", namespace=device["id"], capture=True
             )
@@ -239,8 +244,18 @@ class Fabric:
             if d["role"] == "relay"
         ]
         for device in self.devices:
+            if device["role"] != "relay":
+                atomic_json(
+                    device["folder"] / "directory.json",
+                    {
+                        "format": 1,
+                        "authority": (self.root / "operator" / "authority.pub").read_text(),
+                        "seeds": relays,
+                        "allow_private_peers": True,
+                    },
+                )
             config = device["folder"] / "network.json"
-            value = json.loads(config.read_text())
+            value = json.loads(config.read_text()) if config.exists() else {}
             value.update(
                 listen_host="0.0.0.0" if device["role"] in {"owner", "relay"} else "127.0.0.1",
                 listen_port=2222 if device["role"] in {"owner", "relay"} else 0,
@@ -248,6 +263,7 @@ class Fabric:
                 relay_bytes_per_second=32 * 1024**2,
                 relay_daily_bytes=8 * 1024**3,
                 max_transfers=64,
+                virtual_helpers=True,
             )
             atomic_json(config, value)
             agent = {key: value for key, value in device.items() if key != "folder"}
@@ -397,7 +413,9 @@ class Fabric:
             path = device["folder"] / ("result-" + ident + ".json")
             if path.exists():
                 result = json.loads(path.read_text())
-                self.transfers.append({"id": ident, "device": device["id"], "time": time.time()} | result)
+                self.transfers.append(
+                    {"id": ident, "device": device["id"], "time": time.time()} | result
+                )
                 self.jobs.pop(ident)
                 if not any(other["entry"] == job["entry"] for other in self.jobs.values()):
                     self.submit(

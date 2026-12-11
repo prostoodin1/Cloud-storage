@@ -17,6 +17,7 @@ import uvicorn
 from fresh_storage.app import create_app
 from fresh_storage.control import atomic_json
 from fresh_storage.database import now
+from fresh_storage.membership import AutomaticMesh, EnrollmentAuthority
 from fresh_storage.mesh import Endpoint, MeshNode
 from fresh_storage.settings import Settings
 
@@ -31,7 +32,14 @@ class Agent:
         self.folder = folder
         self.info = json.loads((folder / "agent.json").read_text())
         self.owner = self.info["role"] == "owner"
-        self.node = MeshNode(folder / "network.json", 8800 if self.owner else None)
+        if self.info["role"] == "relay":
+            self.node = MeshNode(
+                folder / "network.json", enrollment=EnrollmentAuthority(folder.parent / "operator")
+            )
+        else:
+            self.node = AutomaticMesh(
+                folder, folder / "directory.json", 8800 if self.owner else None
+            )
         self.job = None
         self.audit = None
         self.rtt = None
@@ -127,7 +135,7 @@ class Agent:
             return {"reachable": False, "ms": round((time.monotonic() - started) * 1000, 1)}
 
     async def download(self, command):
-        received, retries, routes = 0, 0, []
+        received, retries, routes, paths = 0, 0, [], []
         digest, started = hashlib.sha256(), time.monotonic()
         self.job = {
             "id": command["command_id"],
@@ -148,7 +156,13 @@ class Agent:
                 )
                 if route not in routes:
                     routes.append(route)
-                self.job.update(phase="downloading", route=route, routes=routes)
+                path = {
+                    "relay": route,
+                    "gateway": self.node.snapshot().get("routes", {}).get(route, {}).get("gateway"),
+                }
+                if path not in paths:
+                    paths.append(path)
+                self.job.update(phase="downloading", route=route, routes=routes, paths=paths)
                 listener = await connection.forward_local_port("127.0.0.1", 0, "cloud-storage", 80)
                 headers = {"Range": f"bytes={received}-"} if received else {}
                 async with httpx.AsyncClient(timeout=20, trust_env=False) as http:
@@ -194,6 +208,7 @@ class Agent:
             "seconds": round(time.monotonic() - started, 2),
             "retries": retries,
             "routes": routes,
+            "paths": paths,
             "cross_network": not bool(command.get("direct")),
         }
         self.job = {
@@ -203,6 +218,7 @@ class Agent:
             "route": routes[-1] if routes else None,
             "retries": retries,
             "sha256_ok": good,
+            "paths": paths,
             "routes": routes,
             "speed": 0,
         }

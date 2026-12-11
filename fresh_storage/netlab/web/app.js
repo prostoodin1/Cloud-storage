@@ -149,8 +149,13 @@ function draw() {
     const a = positions.get(current.id);
     for (const id of current.mesh?.relays || []) {
       const d = state.devices.find((d) => d.mesh_id === id),
-        b = d && positions.get(d.id);
-      if (a && b)
+        b = d && positions.get(d.id),
+        gatewayId = current.mesh?.routes?.[id]?.gateway,
+        gateway = state.devices.find((d) => d.mesh_id === gatewayId),
+        g = gateway && positions.get(gateway.id);
+      if (a && b && g) {
+        line(root, `M${a.x} ${a.y} Q${g.x} ${a.y} ${g.x} ${g.y} Q${b.x} ${g.y} ${b.x} ${b.y}`, "route-line");
+      } else if (a && b)
         line(
           root,
           `M${a.x} ${a.y} C${a.x} 350 ${b.x} ${a.y} ${b.x} ${b.y}`,
@@ -159,20 +164,17 @@ function draw() {
     }
     if (current.job?.phase === "downloading") {
       const relay = state.devices.find((d) => d.mesh_id === current.job.route),
-        b = positions.get(relay?.id || owner?.id),
-        o = positions.get(owner?.id);
-      if (a && b) {
-        line(
-          root,
-          `M${b.x} ${b.y} Q${a.x} ${b.y} ${a.x} ${a.y}`,
-          "active-flow",
-        );
-        if (o && relay)
-          line(
-            root,
-            `M${o.x} ${o.y} Q${b.x} ${o.y} ${b.x} ${b.y}`,
-            "active-flow",
-          );
+        incoming = current.mesh?.routes?.[current.job.route]?.gateway,
+        outgoing = relay?.mesh?.forwarding?.[owner?.mesh_id]?.gateway,
+        ids = [current.id,
+          state.devices.find((d) => d.mesh_id === incoming)?.id,
+          relay?.id,
+          state.devices.find((d) => d.mesh_id === outgoing)?.id,
+          owner?.id].filter(Boolean),
+        points = ids.map((id) => positions.get(id)).filter(Boolean);
+      for (let i = 1; i < points.length; i++) {
+        const from = points[i-1], to = points[i];
+        line(root, `M${from.x} ${from.y} Q${to.x} ${from.y} ${to.x} ${to.y}`, "active-flow");
       }
     }
   }
@@ -284,6 +286,9 @@ function inspect() {
     ["Уровней NAT", d.nat_depth],
     ["Network namespace", d.netns || "создаётся"],
     ["Связей с посредниками", d.mesh?.relays?.length || 0],
+    ["Вступление в сеть", d.mesh?.enrollment || "Начальный узел"],
+    ["Помощь другим", bytes(d.mesh?.relay_bytes_today)],
+    ["Помощников через начальный узел", Object.values(d.mesh?.routes || {}).filter((r) => r.kind === "via_gateway").length],
     [
       "RTT",
       d.rtt_ms === null || d.rtt_ms === undefined ? "—" : d.rtt_ms + " мс",

@@ -16,6 +16,7 @@ class Settings:
     receive_timeout: float = 60
     storage_directories: tuple[Path, ...] = ()
     mesh_config: Path | None = None
+    mesh_network: Path | None = None
 
     def __post_init__(self):
         value = urlsplit(self.public_url)

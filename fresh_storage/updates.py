@@ -171,6 +171,13 @@ class UpdateClient:
             raise UpdateError("Список файлов изменился после проверки")
         if version_tuple(release.version) <= version_tuple(self.current):
             raise UpdateError("Эта версия уже установлена")
+        ready = self.find_ready(release)
+        if ready is not None:
+            for item in release.files:
+                if cancel.is_set():
+                    raise UpdateCancelled("Загрузка отменена")
+                progress(item, "complete", item.size, 0)
+            return ready
         self.cache.mkdir(parents=True, exist_ok=True)
         required = sum(item.size for item in release.files) + 16 * 1024**2
         if shutil.disk_usage(self.cache).free < required:
@@ -221,3 +228,44 @@ class UpdateClient:
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
+
+    def verify_download(self, release, directory):
+        """Recheck signatures and actual cached bytes immediately before any apply."""
+        if self.parse(release.envelope) != release:
+            raise UpdateError("Список файлов изменился после проверки")
+        directory = Path(directory)
+        try:
+            if directory.is_symlink() or directory.resolve().parent != self.cache.resolve():
+                raise UpdateError("Файлы обновления находятся вне кэша этой установки")
+            manifest = directory / "manifest.json"
+            if manifest.stat().st_size > MAX_MANIFEST or manifest.read_bytes() != release.envelope:
+                raise UpdateError("Сохранённый список обновления изменился")
+            for item in release.files:
+                path = directory / item.name
+                if path.is_symlink() or path.resolve().parent != directory.resolve():
+                    raise UpdateError("Недопустимый путь файла обновления")
+                if path.stat().st_size != item.size:
+                    raise UpdateError("Файл обновления изменился после загрузки")
+                digest = hashlib.sha256()
+                with path.open("rb") as stream:
+                    while block := stream.read(1024 * 1024):
+                        digest.update(block)
+                if digest.hexdigest() != item.sha256:
+                    raise UpdateError("Файл обновления изменился после загрузки")
+            return directory
+        except (OSError, ValueError):
+            raise UpdateError("Не удалось подтвердить готовность скачанного обновления") from None
+
+    def find_ready(self, release):
+        try:
+            pointer = self.cache / "ready.json"
+            if pointer.stat().st_size > 8192:
+                return None
+            ready = json.loads(pointer.read_text())
+            name = ready["directory"]
+            if (ready["version"] != release.version or not isinstance(name, str)
+                    or not re.fullmatch(re.escape(release.version) + r"-[a-f0-9]{32}", name)):
+                return None
+            return self.verify_download(release, self.cache / name)
+        except (OSError, ValueError, KeyError, TypeError, UpdateError):
+            return None

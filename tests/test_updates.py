@@ -247,3 +247,19 @@ def test_source_config_rejects_plain_http_and_does_not_change_config(tmp_path):
     with pytest.raises(UpdateError, match="HTTPS"):
         UpdateClient.from_config(tmp_path / "server.json")
     assert path.read_bytes() == original
+
+
+def test_cached_bytes_are_reverified_before_reuse_and_repaired_if_modified(tmp_path):
+    with update_server(tmp_path) as (client, files, requested, _, _):
+        release = client.check()
+        directory = client.download(release, lambda *_: None)
+        assert client.verify_download(release, directory) == directory
+        assert client.download(release, lambda *_: None) == directory
+        assert requested == ["/manifest.json", "/server.whl", "/zrok.zip"]
+        (directory / "server.whl").write_bytes(b"X" * len(files["server.whl"]))
+        with pytest.raises(UpdateError, match="изменился"):
+            client.verify_download(release, directory)
+        repaired = client.download(release, lambda *_: None)
+        assert repaired != directory
+        assert (repaired / "server.whl").read_bytes() == files["server.whl"]
+        assert requested[-2:] == ["/server.whl", "/zrok.zip"]

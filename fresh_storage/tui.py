@@ -849,3 +849,34 @@ def launch(config, default_mail=None, initial_tab="home"):
         if root:
             program = str(executable(root, read_pointer(root)))
             os.execv(program, [program, "--tui", "--config", str(config)])
+
+
+def verify_interface():
+    """Offline smoke check executed by the actual frozen release binary in the build."""
+    import json
+    import tempfile
+    from pathlib import Path
+
+    class NoNetwork:
+        current = __version__
+
+        def check(self):
+            return None
+
+    async def scenario(folder):
+        config = Path(folder) / "server.json"
+        app = ServerPanel(config, update_client=NoNetwork())
+        async with app.run_test(size=(110, 38)) as pilot:
+            await pilot.pause()
+            tabs = app.query_one("#tabs", TabbedContent)
+            for name in ("home", "storage", "zrok", "access", "journal"):
+                assert tabs.get_tab(name).is_mounted
+            app.push_screen(Setup(config))
+            await pilot.pause()
+            assert app.screen.query_one("#setup-roots", TextArea).is_mounted
+            await pilot.press("escape")
+            assert not config.exists()
+
+    with tempfile.TemporaryDirectory(prefix="cloud-storage-interface-check-") as folder:
+        asyncio.run(scenario(folder))
+    print(json.dumps({"interface": "ok", "version": __version__, "tabs": 5, "setup": True, "network_used": False}))

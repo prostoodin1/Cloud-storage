@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import worker from "../src/index.js";
 
+test("paused publication returns a retryable error instead of offering a withdrawn package", async () => {
+  const response = await worker.fetch(new Request("https://updates.test/stable/manifest.json"), {
+    CHANNEL_PAUSED: "1", ASSETS: {fetch: () => { throw new Error("must not offer a package"); }},
+  });
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("Retry-After"), "60");
+});
+
 test("serves signed metadata without stale caching or modifying the signed bytes", async () => {
   const signed = '{"payload":"signed","signature":"signature"}';
   const response = await worker.fetch(new Request("https://updates.test/stable/manifest.json"), {

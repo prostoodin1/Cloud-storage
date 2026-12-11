@@ -26,6 +26,7 @@ def main():
     )
     actions.add_argument("--setup-zrok", action="store_true", help="Открыть терминальную панель сразу на настройках zrok2")
     actions.add_argument("--check-update", action="store_true", help="Проверить обновления без открытия панели")
+    actions.add_argument("--check-interface", action="store_true", help="Проверить компоненты панели без открытия окна")
     parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--update-probe", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
@@ -53,6 +54,11 @@ def main():
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"
     )
     try:
+        if args.check_interface:
+            from .tui import verify_interface
+
+            verify_interface()
+            return 0
         if args.check_update:
             import json
 
@@ -189,16 +195,19 @@ def main():
         # These messages describe configuration/paths, not SMTP provider diagnostics.
         logging.error("Настройка сервера: %s", error)
         return 1
-    except Exception:
+    except Exception as error:
         if tunnel:
             tunnel.close()
             from .tunnel import invalidate_sessions
 
             if getattr(tunnel, "temporary", True):
                 invalidate_sessions(settings)
-        logging.error(
-            "Не удалось подготовить сервер. Проверьте каталог хранения и SMTP-конфигурацию; секреты не выводятся."
-        )
+        if args.tui or args.setup_zrok or args.check_interface:
+            logging.error("Не удалось открыть панель. Проверьте целостность установки (%s).", type(error).__name__)
+        else:
+            logging.error(
+                "Не удалось подготовить сервер. Проверьте каталог хранения и SMTP-конфигурацию; секреты не выводятся."
+            )
         return 1
     print(
         f"{settings.name}: {settings.origin}\nАккаунты и настройки: {settings.directory.resolve()}\nОстановка: Ctrl+C"

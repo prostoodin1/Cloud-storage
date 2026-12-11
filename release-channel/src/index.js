@@ -1,6 +1,11 @@
 // Only small signed release metadata. Customer file contents never pass here.
 export default {
   async fetch(request, env) {
+    if (env.CHANNEL_PAUSED === "1") {
+      return new Response("Update publication in progress", {
+        status: 503, headers: {"Retry-After": "60", "Cache-Control": "no-store"},
+      });
+    }
     if (!["GET", "HEAD"].includes(request.method)) {
       return new Response(null, {status: 405, headers: {Allow: "GET, HEAD"}});
     }

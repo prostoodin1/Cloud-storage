@@ -7,6 +7,7 @@ import os
 import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -39,7 +40,11 @@ root = Path(".mesh-lab").resolve() / ("native-updates-" + uuid.uuid4().hex)
 root.mkdir()
 releases = root / "releases"
 releases.mkdir()
-canaries = json.loads(Path(".mesh-lab/update-canaries.json").read_text())["versions"]
+canary_data = json.loads(Path(".mesh-lab/update-canaries.json").read_text())
+canaries = canary_data["versions"]
+baseline_version = canary_data.get("baseline", "0.9.2")
+good_version = next(version for version, item in canaries.items() if not item["broken"])
+broken_version = next(version for version, item in canaries.items() if item["broken"])
 baseline = Path("dist/CloudStorage").resolve()
 environment = {
     key: os.environ.get(key)
@@ -135,7 +140,7 @@ thread.start()
 url = f"https://127.0.0.1:{server.server_port}"
 signing = root / "private.update-key.pem"
 public = create_key(signing)
-for version in ["0.9.3", "0.9.4"]:
+for version in [good_version, broken_version]:
     bundle = Path(canaries[version]["bundle"])
     archive = releases / package_name(version)
     with zipfile.ZipFile(
@@ -174,7 +179,7 @@ try:
             program,
             ignore=lambda src, names: ["components"] if Path(src) == baseline else [],
         )
-        old = program / "versions/0.9.2"
+        old = program / "versions" / baseline_version
         shutil.copytree(
             baseline,
             old,
@@ -183,7 +188,7 @@ try:
             ),
         )
         atomic_json(program / ".installation.json", {"format": 1, "product": "cloud-storage-fresh"})
-        atomic_json(program / "current.json", {"format": 1, "version": "0.9.2"})
+        atomic_json(program / "current.json", {"format": 1, "version": baseline_version})
         config, state, files = (
             folder / "profile/server.json",
             folder / "state",
@@ -216,11 +221,12 @@ try:
         original_zrok = zrok.read_bytes()
         initial = Service(controller)
         services.append(initial)
-        initial.start(executable(program, "0.9.2"), "0.9.2", probe=False)
+        initial.start(executable(program, baseline_version), baseline_version, probe=False)
         assert client.get("/api/files/" + entry + "/content").content == content
-        source = {"manifest_url": url + "/manifest-0.9.3.json", "public_key": public}
+        source = {"manifest_url": url + f"/manifest-{good_version}.json", "public_key": public}
         atomic_json(config.parent / "update-source.json", source)
         updater = UpdateClient.from_config(config)
+        updater.current = baseline_version
         assert updater.allow_local_http is False
         updater.opener = urllib.request.build_opener(
             SecureRedirect(), urllib.request.HTTPSHandler(context=client_context)
@@ -286,8 +292,22 @@ try:
             offset *= 2
         else:
             installer.apply(release, downloaded, phases.append)
-        assert read_pointer(program) == "0.9.3"
-        assert controller.request("/status")["version"] == "0.9.3"
+        assert read_pointer(program) == good_version
+        launched = subprocess.run(
+            [str(program / "CloudStorage.exe"), "--version"],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        assert launched.stdout.decode().strip().split()[-1] == good_version
+        interface = subprocess.run(
+            [str(program / "CloudStorage.exe"), "--check-interface"],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        assert json.loads(interface.stdout)["interface"] == "ok"
+        assert controller.request("/status")["version"] == good_version
         assert client.get("/api/files/" + entry + "/content").content == content
         response = client.put(
             "/api/uploads/" + pending,
@@ -302,11 +322,11 @@ try:
         assert config.read_bytes() == original_config
         assert (state / ".server/instance.id").read_bytes() == original_id
         assert zrok.read_bytes() == original_zrok
-        assert (program / "versions/0.9.3/components").is_dir() == (index == 0)
+        assert (program / "versions" / good_version / "components").is_dir() == (index == 0)
         record = {
             "instance": index + 1,
-            "from": "0.9.2",
-            "to": "0.9.3",
+            "from": baseline_version,
+            "to": good_version,
             "https_manifest_and_package_verified": True,
             "preserved_config_identity_zrok": True,
             "download_sha256": hashlib.sha256(content).hexdigest(),
@@ -314,11 +334,12 @@ try:
             "phases": phases,
             "probes": audited.probes,
             "component_choice_preserved": True,
+            "frozen_interface_and_stable_launcher_verified": True,
             "drained_live_upload": index == 0,
         }
         if index == 0:
-            updater.url = url + "/manifest-0.9.4.json"
-            updater.current = "0.9.3"
+            updater.url = url + f"/manifest-{broken_version}.json"
+            updater.current = good_version
             broken = updater.check()
             bad_download = updater.download(broken, lambda *_: None)
             try:
@@ -327,14 +348,14 @@ try:
                 assert "восстановлена" in str(error), str(error)
             else:
                 raise AssertionError("Deliberately broken build was accepted")
-            assert read_pointer(program) == "0.9.3"
-            assert controller.request("/status")["version"] == "0.9.3"
+            assert read_pointer(program) == good_version
+            assert controller.request("/status")["version"] == good_version
             assert client.get("/api/files/" + entry + "/content").content == content
             assert client.get("/api/files/" + resumed_entry + "/content").content == pending_data
             assert config.read_bytes() == original_config
             assert (state / ".server/instance.id").read_bytes() == original_id
             assert zrok.read_bytes() == original_zrok
-            record["broken_0_9_4_rollback_preserved_session_and_files"] = True
+            record["broken_test_rollback_preserved_session_and_files"] = True
         proof["instances"].append(record)
         records.append((client, entry))
         Path(".mesh-lab/native-update-proof.json").write_text(json.dumps(proof, indent=2))

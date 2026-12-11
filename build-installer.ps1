@@ -8,10 +8,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось определить версию.' }
     if (-not $InnoCompiler) { $InnoCompiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
     if (-not $SkipBundle) {
-        & $python -m PyInstaller --noconfirm --clean --console --onedir --name CloudStorage --collect-data fresh_storage --collect-data textual --copy-metadata textual --copy-metadata rich --hidden-import win32timezone --distpath dist --workpath build/frozen --specpath build packaging/fresh-entry.py
+        & $python -m PyInstaller --noconfirm --clean --console --onedir --name CloudStorage --collect-data fresh_storage --collect-data textual --copy-metadata textual --copy-metadata rich --hidden-import win32timezone --hidden-import textual.widgets._tab_pane --distpath dist --workpath build/frozen --specpath build packaging/fresh-entry.py
         if ($LASTEXITCODE -ne 0) { throw 'Сборка программы завершилась ошибкой.' }
     }
     $bundle = Join-Path $PSScriptRoot 'dist/CloudStorage'
+    & (Join-Path $bundle 'CloudStorage.exe') --check-interface
+    if ($LASTEXITCODE -ne 0) { throw 'Проверка интерфейса готового EXE не прошла; установщик не создаётся.' }
     @{ format = 1; version = $version } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'build/current.json') -Encoding UTF8
     $zrokBinary = Join-Path $PSScriptRoot '.tools/zrok2/2.0.12/zrok2.exe'
     if (-not (Test-Path -LiteralPath $zrokBinary)) { throw 'Подготовьте проверенный zrok2 в .tools/zrok2/2.0.12/zrok2.exe.' }

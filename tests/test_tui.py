@@ -8,6 +8,17 @@ from fresh_storage.manager import ServerController, create_profile
 from fresh_storage.tui import ServerPanel, Setup, attention_reasons, free_port
 
 
+def test_offline_interface_smoke_covers_tabs_and_setup(capsys):
+    import json
+
+    from fresh_storage.tui import verify_interface
+
+    verify_interface()
+    result = json.loads(capsys.readouterr().out)
+    assert result["interface"] == "ok" and result["tabs"] == 5
+    assert result["setup"] and result["network_used"] is False
+
+
 async def wait_state(app, pilot, expected):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:

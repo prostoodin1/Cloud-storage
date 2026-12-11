@@ -7,15 +7,26 @@ import sys
 import uuid
 from pathlib import Path
 
+from fresh_storage import __version__
+
 base = Path(".mesh-lab").resolve() / ("update-canaries-" + uuid.uuid4().hex)
 base.mkdir()
-proof = {"kind": "private test builds, never publish", "root": str(base), "versions": {}}
-for version, broken in [("0.9.3", False), ("0.9.4", True)]:
+proof = {
+    "kind": "private test builds, never publish",
+    "root": str(base),
+    "baseline": __version__,
+    "versions": {},
+}
+major, minor, patch = map(int, __version__.split("."))
+for version, broken in [
+    (f"{major}.{minor}.{patch + 1}", False),
+    (f"{major}.{minor}.{patch + 2}", True),
+]:
     root = base / version
     package = root / "fresh_storage"
     shutil.copytree(Path("fresh_storage"), package, ignore=shutil.ignore_patterns("__pycache__"))
     init = package / "__init__.py"
-    init.write_text(init.read_text().replace('"0.9.2"', json.dumps(version)))
+    init.write_text(init.read_text().replace(json.dumps(__version__), json.dumps(version)))
     if broken:
         app = package / "app.py"
         text = app.read_text(encoding="utf-8")
@@ -52,6 +63,8 @@ for version, broken in [("0.9.3", False), ("0.9.4", True)]:
         "rich",
         "--hidden-import",
         "win32timezone",
+        "--hidden-import",
+        "textual.widgets._tab_pane",
         "--distpath",
         str(root / "dist"),
         "--workpath",
@@ -67,6 +80,9 @@ for version, broken in [("0.9.3", False), ("0.9.4", True)]:
         [str(bundle / "CloudStorage.exe"), "--version"], capture_output=True, check=True
     )
     assert result.stdout.decode().strip().split()[-1] == version, result.stdout
+    subprocess.run(
+        [str(bundle / "CloudStorage.exe"), "--check-interface"], check=True, capture_output=True
+    )
     proof["versions"][version] = {"bundle": str(bundle), "broken": broken, "version_verified": True}
     Path(".mesh-lab/update-canaries.json").write_text(json.dumps(proof, indent=2))
     print("Prepared private test version " + version, flush=True)

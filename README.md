@@ -13,6 +13,7 @@ Windows-установками: [инструкции и ограничения]
 
 [Скачать установщик Windows x64](https://github.com/prostoodin1/Cloud-storage/releases/download/fresh-v0.9.3/CloudStorage-Setup-0.9.3.exe)
 · [Выпуск 0.9.3](https://github.com/prostoodin1/Cloud-storage/releases/tag/fresh-v0.9.3)
+· [Отчёт проверок 0.9.3](validation/fresh-0.9.3.json)
 · [Причина отзыва 0.9.2](validation/fresh-0.9.2.json)
 
 ## Собственный zrok2 (0.9.0)

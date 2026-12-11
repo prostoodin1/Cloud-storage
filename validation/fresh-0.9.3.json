@@ -1,0 +1,80 @@
+{
+  "version": "0.9.3",
+  "release_status": "public prerelease",
+  "release_source_commit": "3a1a0ce30a875c4abcaf24443bba3b7cf34aa787",
+  "release": "https://github.com/prostoodin1/Cloud-storage/releases/tag/fresh-v0.9.3",
+  "channel": "https://cloud-storage-updates.prosto-v-odin1.workers.dev/stable/manifest.json",
+  "cloudflare_version_id": "3dfba7a2-5974-4f4a-a52a-ac868b6eeb74",
+  "python_tests": {
+    "collected": 118,
+    "passed": 118,
+    "groups": {
+      "data": 38,
+      "ui": 21,
+      "network": 21,
+      "control": 36,
+      "process": 2
+    }
+  },
+  "node_tests_passed": 4,
+  "ruff": "passed",
+  "frozen_interface": {
+    "passed": true,
+    "tabs": 5,
+    "setup": true,
+    "network_used": false,
+    "mandatory_before_installer": true
+  },
+  "native_terminal": {
+    "startup": "passed",
+    "automatic_public_channel_check": "installed 0.9.3; latest",
+    "exit_code": 0,
+    "manual_source_file": false
+  },
+  "native_update_stand": {
+    "separate_installations": 2,
+    "physical_computers": 1,
+    "baseline": "0.9.3",
+    "private_success_candidate": "0.9.4",
+    "private_failure_candidate": "0.9.5",
+    "https_certificate_verified": true,
+    "upgrade_and_rollback": "passed",
+    "active_put_drain_and_resume_sha256": "passed",
+    "account_isolation": "passed",
+    "sessions_config_identity_and_components_preserved": true,
+    "stable_launcher_and_frozen_interface_after_upgrade": "passed",
+    "test_candidates_published": false
+  },
+  "public_download_ui": {
+    "source": "https://cloud-storage-updates.prosto-v-odin1.workers.dev/stable/manifest.json",
+    "manual_source_file": false,
+    "client_version_for_test": "0.9.2",
+    "tui_runtime": "source 0.9.3",
+    "success": true,
+    "checked_at": "2026-12-11T22:50:49.216696+00:00",
+    "release": "0.9.3",
+    "files": [
+      {
+        "name": "CloudStorage-Setup-0.9.3.exe",
+        "bytes": 55816757,
+        "sha256": "83fff9626831e1195206b8aa29ee9bf08b003d6e637009e6c7926f0029ee21be"
+      },
+      {
+        "name": "CloudStorage-Update-0.9.3-windows-x64.zip",
+        "bytes": 64357252,
+        "sha256": "637bc7893e606761487f4599f4c080e1e2ffa92077a1757275f33683a76b33c2"
+      }
+    ],
+    "progress_capture": true
+  },
+  "withdrawn_release": {
+    "version": "0.9.2",
+    "reason": "Frozen bundle omitted textual.widgets._tab_pane; release returned to draft."
+  },
+  "limitations": [
+    "Two installations on one Windows PC do not prove operation across two physical networks.",
+    "Public storage requires a configured zrok gateway; global site accounts and legacy migration remain future work.",
+    "EXE has no Authenticode certificate.",
+    "Installation requires the owner to click Install; unattended installation is disabled."
+  ]
+}

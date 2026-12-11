@@ -8,6 +8,10 @@
 новую программу и возвращает прежнюю при сбое запуска. Проверено двумя отдельными
 Windows-установками: [инструкции и ограничения](UPDATES.md), [план](INSTALLER-PLAN.md).
 
+[Скачать установщик Windows x64](https://github.com/prostoodin1/Cloud-storage/releases/download/fresh-v0.9.2/CloudStorage-Setup-0.9.2.exe)
+· [Выпуск](https://github.com/prostoodin1/Cloud-storage/releases/tag/fresh-v0.9.2)
+· [Проверки 0.9.2](validation/fresh-0.9.2.json)
+
 ## Собственный zrok2 (0.9.0)
 
 В Network Lab появился режим **«Свой zrok2 / OpenZiti»**: настоящий отдельный сервис без NetFoundry. Проверены 13 индивидуальных окружений, передача 6 ГиБ с SHA-256 и восстановление после остановки шлюза. Подготовлен пакет публичного развёртывания; настоящий внешний узел ещё не доступен. [Запуск, отчёт и оставшиеся шаги](SELFHOST.md).

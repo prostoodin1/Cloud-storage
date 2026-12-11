@@ -1,0 +1,50 @@
+{
+  "version": "0.9.2",
+  "release_source_commit": "24f92219c2110a0858cfc691fe214b47f9da4afd",
+  "release": "https://github.com/prostoodin1/Cloud-storage/releases/tag/fresh-v0.9.2",
+  "channel": "https://cloud-storage-updates.prosto-v-odin1.workers.dev/stable/manifest.json",
+  "cloudflare_version_id": "542fdf62-5ac8-4a4c-b1f4-81da1cc43cf1",
+  "python_tests": {
+    "collected": 117,
+    "passed": 117,
+    "execution": "five independent groups covering the complete collected suite",
+    "groups": [
+      {"files": ["test_accounts.py", "test_storage.py", "test_reliability.py", "test_volumes.py"], "passed": 38},
+      {"files": ["test_mesh.py", "test_membership.py", "test_netlab.py", "test_selfhost.py"], "passed": 21},
+      {"files": ["test_process.py"], "passed": 2},
+      {"files": ["test_update_install.py", "test_updates.py", "test_update_state.py", "test_tui.py"], "passed": 36},
+      {"files": ["test_manager.py", "test_zrok.py", "test_tunnel.py", "test_browser.py"], "passed": 20}
+    ]
+  },
+  "node_channel_tests_passed": 3,
+  "ruff": "passed",
+  "native_windows": {
+    "independent_installs": 2,
+    "test_upgrade": "0.9.2 -> private test 0.9.3",
+    "broken_test_release": "private test 0.9.4",
+    "rollback_preserved_session_identity_config_and_files": true,
+    "active_put_drained_and_upload_resumed_after_upgrade": true,
+    "zrok_component_selection_preserved": true,
+    "public_check_with_empty_profile": {"installed": "0.9.2", "available": null},
+    "stable_launcher_delegates_to_selected_version": true
+  },
+  "public_download": {
+    "guest_https": true,
+    "signature_and_actual_file_hashes_verified": true,
+    "manual_source_file_required": false,
+    "progress_tui_capture": true,
+    "tui_runtime": "source 0.9.2, older client version 0.9.1 selected explicitly for this test",
+    "files": [
+      {"name": "CloudStorage-Setup-0.9.2.exe", "bytes": 55816304, "sha256": "7a034f9401e6fe4a3ccf558c204090c459604824450d1c0b6bca6edf34b5c737"},
+      {"name": "CloudStorage-Update-0.9.2-windows-x64.zip", "bytes": 64356544, "sha256": "be4bbc31b872e0125363ad94abe7553474e66c47759524f021786c663cb01f1c"}
+    ]
+  },
+  "limits": [
+    "Native upgrade tests used separate Windows processes on one PC, not two physical networks",
+    "Private 0.9.3/0.9.4 test builds are not published",
+    "Installation requires an owner button click; unattended installation is not enabled",
+    "The update channel does not provide public routing for owner-hosted file storage",
+    "Legacy b14-b16 account migration and shared website identity are separate future work",
+    "EXE files do not yet have an Authenticode certificate"
+  ]
+}

@@ -8,6 +8,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import threading
 import urllib.request
@@ -170,6 +171,8 @@ class ZrokConfig:
             raise ValueError("Встроенная установка zrok2 пока поддерживает Windows x64")
         self.binary.parent.mkdir(parents=True, exist_ok=True)
         cached = Path(__file__).resolve().parents[1] / ".tools" / "zrok2" / VERSION / "zrok2.exe"
+        if getattr(sys, "frozen", False):
+            cached = Path(sys.executable).parent / "components" / "zrok2.exe"
         if cached.is_file() and hashlib.sha256(cached.read_bytes()).hexdigest() == BINARY_SHA:
             data = cached.read_bytes()
         else:

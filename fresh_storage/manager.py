@@ -229,10 +229,9 @@ class ServerController:
                 kwargs["start_new_session"] = True
             with log.open("ab", buffering=0) as stream:
                 process = subprocess.Popen(
-                    [
-                        sys.executable,
-                        "-m",
-                        "fresh_storage",
+                    [sys.executable]
+                    + ([] if getattr(sys, "frozen", False) else ["-m", "fresh_storage"])
+                    + [
                         "--config",
                         str(self.config),
                         "--managed",

@@ -20,3 +20,6 @@ public-test/
 .mesh-lab/
 .tools/
 selfhost/zrok2/client-network.json
+.updates/
+update-source.json
+*.update-key.pem

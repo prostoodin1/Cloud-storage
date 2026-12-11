@@ -25,6 +25,8 @@ from textual.widgets import (
 from . import __version__
 from .manager import ServerController, create_profile
 from .profile import available_disks, path_from
+from .update_ui import UpdateScreen
+from .updates import UpdateClient, UpdateError
 
 
 def attention_reasons(value):
@@ -205,7 +207,7 @@ class ServerPanel(App):
     #setup-error { color: #ffb4a9; }
     """
 
-    def __init__(self, config, default_mail=None, controller=None, initial_tab="home"):
+    def __init__(self, config, default_mail=None, controller=None, initial_tab="home", update_client=None):
         super().__init__()
         self.register_theme(
             Theme(
@@ -234,6 +236,9 @@ class ServerPanel(App):
         self.zrok_revision = None
         self.action_error = None
         self.read_error = None
+        self.update_client = update_client
+        self.update_release = None
+        self.checking_updates = False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -245,6 +250,8 @@ class ServerPanel(App):
                 with VerticalScroll():
                     yield Static("Состояние сервера", classes="title")
                     yield Static("Читаю состояние…", id="state", markup=False)
+                    yield Static("Проверяю обновления…", id="update-status", markup=False)
+                    yield Button("Проверить обновления", id="check-updates")
                     yield Static("", id="summary", markup=False)
                     yield Static("", id="home-network", markup=False)
                     yield Static("", id="home-mesh", markup=False)
@@ -353,6 +360,41 @@ class ServerPanel(App):
         self.query_one("#users", DataTable).add_columns("Email", "Почта", "Доступ")
         await self.refresh_status()
         self.set_interval(2, self.refresh_status)
+        self.run_worker(self.check_updates(), group="update-check", exclusive=True)
+
+    async def check_updates(self):
+        if self.checking_updates:
+            return
+        self.checking_updates = True
+        button = self.query_one("#check-updates", Button)
+        button.disabled = True
+        self.update_activity()
+        status = self.query_one("#update-status", Static)
+        status.update("Проверяю обновления…")
+        try:
+            client = self.update_client or await asyncio.to_thread(
+                UpdateClient.from_config, self.controller.config
+            )
+            if client is None:
+                status.update("Обновления: источник ещё не настроен. Текущая версия " + __version__)
+                return
+            self.update_client = client
+            release = await asyncio.to_thread(client.check)
+            self.update_release = release
+            if release:
+                status.update("Доступно обновление " + release.version)
+                if len(self.screen_stack) == 1:
+                    self.push_screen(UpdateScreen(client, release))
+            else:
+                status.update("Установлена последняя версия · " + __version__)
+        except UpdateError as error:
+            status.update("Обновления: " + str(error))
+        except Exception:
+            status.update("Не удалось проверить обновления. Можно повторить позже.")
+        finally:
+            self.checking_updates = False
+            button.disabled = False
+            self.update_activity()
 
     def action_tab(self, tab):
         self.query_one("#tabs", TabbedContent).active = tab
@@ -386,7 +428,7 @@ class ServerPanel(App):
 
     def update_activity(self):
         self.query_one("#activity", LoadingIndicator).display = (
-            self.busy or self.checking_network
+            self.busy or self.checking_network or self.checking_updates
             or self.snapshot_value.get("state") in {"starting", "stopping"}
         )
 
@@ -589,7 +631,9 @@ class ServerPanel(App):
 
     def on_button_pressed(self, event):
         ident = event.button.id
-        if ident == "zrok-account":
+        if ident == "check-updates":
+            self.run_worker(self.check_updates(), group="update-check", exclusive=True)
+        elif ident == "zrok-account":
             import webbrowser
 
             config = self.snapshot_value.get("zrok") or {}

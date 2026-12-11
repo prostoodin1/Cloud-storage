@@ -20,6 +20,7 @@ from .profile import change_storage, load_profile, path_from, stored_path
 from .settings import Settings
 from .storage import checked_directory
 from .volumes import VolumePool, identifier, prepare_volume, read_marker
+from .zrok import ZrokConfig
 
 
 def create_profile(config, name, state, roots, port, origin, mail=None):
@@ -150,6 +151,7 @@ class ServerController:
             mail_config=str(mail) if mail else "",
             network=self.network_cached(),
             mesh_policy=mesh_policy,
+            zrok=ZrokConfig(settings.directory).snapshot(),
         )
         volumes = []
         for root in settings.storage_directories or (settings.directory,):
@@ -196,11 +198,14 @@ class ServerController:
                 else:
                     fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
-    def start(self, public=False):
+    def start(self, public=False, zrok=False):
         with self.launch_guard():
             snapshot = self.snapshot()
+            use_zrok = zrok or (snapshot.get("zrok", {}).get("enabled", False) and not public)
             state = snapshot["state"]
             if state in {"running", "starting", "stopping"}:
+                if use_zrok and (snapshot.get("public_tunnel") or {}).get("provider") != "zrok2":
+                    raise RuntimeError("Сначала остановите сервер, затем запустите его с zrok2")
                 if public and not snapshot.get("public_tunnel"):
                     raise RuntimeError(
                         "Сначала остановите локальный сервер, затем нажмите «Публично»."
@@ -232,19 +237,20 @@ class ServerController:
                         str(self.config),
                         "--managed",
                     ]
-                    + (["--publish-free"] if public else []),
+                    + (["--publish-free"] if public else ["--publish-zrok"] if use_zrok else []),
+                    # zrok2 is also selected automatically from saved settings.
                     stdout=stream,
                     stderr=stream,
                     **kwargs,
                 )
-            deadline = time.monotonic() + (65 if public else 12)
+            deadline = time.monotonic() + (90 if (public or use_zrok) else 12)
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise RuntimeError("Сервер не запустился. Причина записана в журнале.")
                 try:
                     status = self.request("/status")
                     if status["state"] == "running" and (
-                        not public
+                        not (public or use_zrok)
                         or (status.get("public_tunnel") or {}).get("status") == "verified"
                     ):
                         self.event("Фоновый сервер запущен.")
@@ -258,6 +264,24 @@ class ServerController:
 
     def stop(self):
         self.request("/stop", {})
+
+    def configure_zrok(self, action, **values):
+        with self.launch_guard():
+            if self.snapshot()["state"] in {"running", "starting", "stopping"}:
+                raise ValueError("Остановите сервер перед настройкой zrok2")
+            settings, *_ = self.profile()
+            config = ZrokConfig(settings.directory)
+            if action == "install":
+                config.install()
+            elif action == "enable":
+                config.enable(values["token"])
+            elif action == "save":
+                config.save(**values)
+            elif action == "reserve":
+                config.reserve()
+            else:
+                raise ValueError("Неизвестная настройка zrok2")
+            self.event("Настройки zrok2 обновлены: " + action)
         self.event("Запрошена штатная остановка сервера; текущие запросы завершаются.")
 
     def user_access(self, ident, enabled):

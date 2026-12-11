@@ -23,9 +23,15 @@ def main():
     actions.add_argument(
         "--tui", action="store_true", help="Открыть терминальную панель управления"
     )
+    actions.add_argument("--setup-zrok", action="store_true", help="Открыть терминальную панель сразу на настройках zrok2")
     parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--publish-free", action="store_true", help="Временный публичный HTTPS через localhost.run"
+    )
+    parser.add_argument(
+        "--publish-zrok",
+        action="store_true",
+        help="Постоянный публичный адрес через настроенный zrok2",
     )
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--host")
@@ -43,12 +49,13 @@ def main():
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S"
     )
     try:
-        if args.tui:
+        if args.tui or args.setup_zrok:
             from .tui import launch
 
             launch(
                 args.config or Path("server.json"),
                 args.mail_config.resolve() if args.mail_config else None,
+                initial_tab="zrok" if args.setup_zrok else "home",
             )
             return 0
         if args.configure:
@@ -92,6 +99,32 @@ def main():
             mailer.check()
             print("SMTP: подключение и авторизация работают. Письмо не отправлялось.")
             return 0
+        from .zrok import ZrokConfig, ZrokTunnel
+
+        zrok_enabled = args.publish_zrok or (
+            ZrokConfig(settings.directory).read()["enabled"] and not args.publish_free
+        )
+        if args.publish_free and args.publish_zrok:
+            raise ValueError("Выберите один публичный канал")
+        if zrok_enabled:
+            if host != "127.0.0.1" or args.ssl_cert or args.ssl_key:
+                raise ValueError("zrok2 публикует только локальный HTTP на 127.0.0.1")
+            import socket
+
+            with socket.socket() as probe:
+                probe.bind((host, port))
+            tunnel = ZrokTunnel(settings.directory, port)
+            origin_path = settings.directory / ".server" / "zrok2" / "last-origin.json"
+            import json
+
+            from .control import atomic_json
+            from .tunnel import invalidate_sessions
+
+            previous = json.loads(origin_path.read_text()) if origin_path.exists() else {}
+            if previous.get("url") != tunnel.url:
+                invalidate_sessions(settings)
+                atomic_json(origin_path, {"url": tunnel.url})
+            settings = replace(settings, public_url=tunnel.url)
         if args.publish_free:
             if not args.config or host != "127.0.0.1" or args.ssl_cert or args.ssl_key:
                 raise ValueError("Бесплатный канал требует --config и локальный HTTP на 127.0.0.1")
@@ -122,7 +155,8 @@ def main():
     except (EOFError, KeyboardInterrupt):
         if tunnel:
             tunnel.close()
-            invalidate_sessions(settings)
+            if getattr(tunnel, "temporary", True):
+                invalidate_sessions(settings)
         logging.info("Настройка отменена")
         return 130
     except (ValueError, RuntimeError) as error:
@@ -130,7 +164,8 @@ def main():
             tunnel.close()
             from .tunnel import invalidate_sessions
 
-            invalidate_sessions(settings)
+            if getattr(tunnel, "temporary", True):
+                invalidate_sessions(settings)
         # These messages describe configuration/paths, not SMTP provider diagnostics.
         logging.error("Настройка сервера: %s", error)
         return 1
@@ -139,7 +174,8 @@ def main():
             tunnel.close()
             from .tunnel import invalidate_sessions
 
-            invalidate_sessions(settings)
+            if getattr(tunnel, "temporary", True):
+                invalidate_sessions(settings)
         logging.error(
             "Не удалось подготовить сервер. Проверьте каталог хранения и SMTP-конфигурацию; секреты не выводятся."
         )
@@ -173,7 +209,8 @@ def main():
                 tunnel.close()
                 from .tunnel import invalidate_sessions
 
-                invalidate_sessions(settings)
+                if getattr(tunnel, "temporary", True):
+                    invalidate_sessions(settings)
     else:
         uvicorn.run(app, **options)
     return 0

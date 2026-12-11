@@ -97,10 +97,14 @@ def create_app(settings, mailer):
                     cleaner.cancel()
                     with suppress(asyncio.CancelledError):
                         await cleaner
-                if control:
-                    await asyncio.to_thread(control.close)
+                tunnel = getattr(app.state, "public_tunnel", None)
+                if tunnel and not getattr(tunnel, "temporary", True):
+                    # Keep owner control in "stopping" until the public share is removed.
+                    await asyncio.to_thread(tunnel.close)
                 if mesh:
                     await mesh.close()
+                if control:
+                    await asyncio.to_thread(control.close)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db, app.state.files, app.state.accounts = db, files, accounts
@@ -191,7 +195,10 @@ def create_app(settings, mailer):
             "csrf": user["csrf"],
             "used": used,
             "quota": settings.quota_bytes,
-            "upload_chunk_bytes": min(settings.max_chunk_bytes, 8192)
+            "upload_chunk_bytes": min(
+                settings.max_chunk_bytes,
+                getattr(app.state.public_tunnel, "upload_chunk_bytes", 8192),
+            )
             if hasattr(app.state, "public_tunnel")
             else settings.max_chunk_bytes,
         }

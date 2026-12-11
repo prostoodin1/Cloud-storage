@@ -150,6 +150,7 @@ class ServerPanel(App):
         ("2", 'tab("storage")', "Хранилище"),
         ("3", 'tab("access")', "Доступ"),
         ("4", 'tab("journal")', "Журнал"),
+        ("5", 'tab("zrok")', "zrok2"),
         ("r", "refresh", "Обновить"),
         ("q", "quit", "Закрыть панель"),
     ]
@@ -178,7 +179,7 @@ class ServerPanel(App):
     #setup-error { color: #ffb4a9; }
     """
 
-    def __init__(self, config, default_mail=None, controller=None):
+    def __init__(self, config, default_mail=None, controller=None, initial_tab="home"):
         super().__init__()
         self.register_theme(
             Theme(
@@ -194,6 +195,7 @@ class ServerPanel(App):
         )
         self.controller = controller or ServerController(config)
         self.default_mail = default_mail
+        self.initial_tab = initial_tab
         self.snapshot_value = {"state": "unconfigured", "users": [], "transfers": []}
         self.busy = False
         self.checking_network = False
@@ -203,11 +205,12 @@ class ServerPanel(App):
         self.access_revision = None
         self.last_log = None
         self.mesh_revision = None
+        self.zrok_revision = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
         yield Static("", id="notice", markup=False)
-        with TabbedContent(initial="home", id="tabs"):
+        with TabbedContent(initial=self.initial_tab, id="tabs"):
             with TabPane("Главная", id="home"):
                 with VerticalScroll():
                     yield Static("Состояние сервера", classes="title")
@@ -239,6 +242,41 @@ class ServerPanel(App):
                     with Horizontal(classes="actions"):
                         yield Button("Добавить папку", id="add-volume")
                         yield Button("Убрать выбранную", id="remove-volume")
+            with TabPane("zrok2", id="zrok"):
+                with VerticalScroll():
+                    yield Static("Публичный адрес через zrok2", classes="title")
+                    yield Static(
+                        "1. Установите zrok2. 2. Подключите аккаунт. 3. Сохраните имя и закрепите адрес. После этого обычная кнопка «Запустить» поднимет туннель автоматически.",
+                        markup=False,
+                    )
+                    yield Static("", id="zrok-status", markup=False)
+                    with Horizontal(classes="actions"):
+                        yield Button("Установить zrok2", id="zrok-install")
+                        yield Button("Аккаунт zrok", id="zrok-account")
+                    yield Label(
+                        "Токен аккаунта — только для первого подключения; не отправляйте его в чат"
+                    )
+                    yield Input(
+                        password=True,
+                        id="zrok-token",
+                        placeholder="Если аккаунт уже подключён, оставьте пустым",
+                    )
+                    yield Button("Подключить аккаунт", id="zrok-enable")
+                    yield Label("API zrok2 (готовое значение для облачного сервиса)")
+                    yield Input(value="https://api-v2.zrok.io", id="zrok-api")
+                    yield Label("Пространство имён")
+                    yield Input(value="public", id="zrok-namespace")
+                    yield Label("Имя постоянного адреса — латинские буквы, цифры и дефис")
+                    yield Input(id="zrok-name")
+                    yield Checkbox("Поднимать zrok2 вместе с сервером", value=True, id="zrok-auto")
+                    with Horizontal(classes="actions"):
+                        yield Button("Сохранить", id="zrok-save", variant="primary")
+                        yield Button("Закрепить имя", id="zrok-reserve")
+                        yield Button("Запустить с zrok2", id="zrok-start")
+                    yield Static(
+                        "Облачный бесплатный тариф: 5 ГБ/сутки, не безлимит. Публичный посредник завершает HTTPS. Аккаунты и файлы остаются на вашем сервере; панель управления через туннель не публикуется. Настройка выполняется при остановленном сервере.",
+                        markup=False,
+                    )
             with TabPane("Доступ", id="access"):
                 with VerticalScroll():
                     yield Static("Интернет и пользователи", classes="title")
@@ -341,6 +379,28 @@ class ServerPanel(App):
                 + ("\nПроверено: " + network["checked_at"] if network.get("checked_at") else "")
             )
             settings_locked = state in {"running", "starting", "stopping"}
+            zrok = value.get("zrok")
+            if zrok:
+                self.query_one("#zrok-status", Static).update(
+                    f"zrok2 {zrok['version']}: {'установлен' if zrok['installed'] else 'не установлен'} · аккаунт: {'подключён' if zrok['account_ready'] else 'не подключён'}"
+                )
+                revision_zrok = tuple(zrok.get(k) for k in ["api", "namespace", "name", "enabled"])
+                if revision_zrok != self.zrok_revision:
+                    for field in ["api", "namespace", "name"]:
+                        self.query_one("#zrok-" + field, Input).value = zrok[field]
+                    self.query_one("#zrok-auto", Checkbox).value = zrok["enabled"]
+                    self.zrok_revision = revision_zrok
+            for name in ["install", "enable", "save", "reserve"]:
+                self.query_one("#zrok-" + name, Button).disabled = (
+                    not configured or settings_locked or self.busy
+                )
+            self.query_one("#zrok-start", Button).disabled = (
+                not zrok
+                or not zrok.get("installed")
+                or not zrok.get("account_ready")
+                or settings_locked
+                or self.busy
+            )
             policy = value.get("mesh_policy")
             revision = tuple(policy.values()) if policy else None
             if policy and revision != self.mesh_revision:
@@ -460,7 +520,32 @@ class ServerPanel(App):
 
     def on_button_pressed(self, event):
         ident = event.button.id
-        if ident == "setup":
+        if ident == "zrok-account":
+            import webbrowser
+
+            webbrowser.open("https://myzrok.io")
+        elif ident == "zrok-save":
+            values = {
+                "enabled": self.query_one("#zrok-auto", Checkbox).value,
+                **{
+                    k: self.query_one("#zrok-" + k, Input).value.strip()
+                    for k in ["api", "namespace", "name"]
+                },
+            }
+            self.perform(
+                lambda: self.controller.configure_zrok("save", **values),
+                "Настройки zrok2 сохранены",
+            )
+        elif ident in {"zrok-install", "zrok-enable", "zrok-reserve"}:
+            action = ident.removeprefix("zrok-")
+            values = {}
+            if action == "enable":
+                values["token"] = self.query_one("#zrok-token", Input).value.strip()
+                self.query_one("#zrok-token", Input).value = ""
+            self.perform(lambda: self.controller.configure_zrok(action, **values), "zrok2: готово")
+        elif ident == "zrok-start":
+            self.perform(lambda: self.controller.start(zrok=True), "Публичный HTTPS zrok2 проверен")
+        elif ident == "setup":
             self.push_screen(
                 Setup(self.controller.config, self.default_mail),
                 lambda saved: self.run_worker(self.refresh_status()) if saved else None,
@@ -600,5 +685,5 @@ class ServerPanel(App):
         self.run_worker(work(), group="network-diagnosis", exclusive=True)
 
 
-def launch(config, default_mail=None):
-    ServerPanel(config, default_mail).run()
+def launch(config, default_mail=None, initial_tab="home"):
+    ServerPanel(config, default_mail, initial_tab=initial_tab).run()

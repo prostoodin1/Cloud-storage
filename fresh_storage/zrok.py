@@ -137,8 +137,21 @@ class ZrokConfig:
 
     def env(self):
         result = dict(os.environ)
-        result["ZROK2_API_ENDPOINT"] = self.read()["api"]
+        value = self.read()
+        result["ZROK2_API_ENDPOINT"] = value["api"]
+        if value["api"] != API and os.name == "nt":
+            profile = self.profile_root()
+            profile.mkdir(parents=True, exist_ok=True, mode=0o700)
+            # Go's Windows UserHomeDir uses USERPROFILE. Only this child gets it;
+            # the user's existing cloud environment remains untouched.
+            result["USERPROFILE"] = str(profile)
         return result
+
+    def profile_root(self):
+        api = self.read()["api"]
+        if api == API:
+            return Path.home()
+        return self.folder / "profiles" / hashlib.sha256(api.encode()).hexdigest()[:16]
 
     def installed(self):
         return self.binary.is_file()
@@ -190,7 +203,9 @@ class ZrokConfig:
         temporary = self.binary.with_suffix(".tmp")
         temporary.write_bytes(data)
         os.replace(temporary, self.binary)
-        shutil.copyfile(Path(__file__).with_name("zrok-LICENSE.txt"), self.binary.parent / "LICENSE.txt")
+        shutil.copyfile(
+            Path(__file__).with_name("zrok-LICENSE.txt"), self.binary.parent / "LICENSE.txt"
+        )
         self.verify_binary()
 
     def run(self, args, timeout=35):
@@ -217,7 +232,7 @@ class ZrokConfig:
 
     def enabled_environment(self):
         # Inspect only existence, never expose the account token or identity.
-        return (Path.home() / ".zrok2" / "environment.json").is_file()
+        return (self.profile_root() / ".zrok2" / "environment.json").is_file()
 
     def enable(self, token):
         if self.enabled_environment():
@@ -227,7 +242,7 @@ class ZrokConfig:
             return
         if not re.fullmatch(r"[A-Za-z0-9_-]{8,256}", token):
             raise ValueError("Вставьте токен аккаунта zrok2 в скрытое поле")
-        self.run(["enable", "--headless", "--description", "Cloud Storage", token])
+        self.run(["enable", "--headless", "--description", "Cloud Storage", "--", token])
 
     def names(self):
         return json.loads(self.run(["list", "names", "--json"], timeout=10))
@@ -253,6 +268,7 @@ class ZrokConfig:
             "installed": self.installed(),
             "account_ready": self.enabled_environment(),
             "version": VERSION,
+            "service_kind": "cloud" if self.read()["api"] == API else "self-hosted",
         }
 
 
@@ -383,7 +399,11 @@ class ZrokTunnel:
                 "detail": self.detail,
                 "checked_at": self.checked_at,
                 "temporary": False,
-                "limits": "Облачный бесплатный zrok: 5 ГБ/сутки. HTTPS завершается у публичного посредника.",
+                "limits": (
+                    "Облачный бесплатный zrok: 5 ГБ/сутки. HTTPS завершается у публичного посредника."
+                    if self.config.read()["api"] == API
+                    else "Свой сервис zrok2: ограничения задаёт владелец, тариф myzrok.io не используется. HTTPS завершается у вашего шлюза."
+                ),
             }
 
     def watch(self, server):

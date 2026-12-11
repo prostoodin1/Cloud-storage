@@ -28,11 +28,13 @@ class NoExternalMail:
 
 
 class Agent:
-    def __init__(self, folder):
+    def __init__(self, folder, node=None):
         self.folder = folder
         self.info = json.loads((folder / "agent.json").read_text())
         self.owner = self.info["role"] == "owner"
-        if self.info["role"] == "relay":
+        if node is not None:
+            self.node = node
+        elif self.info["role"] == "relay":
             self.node = MeshNode(
                 folder / "network.json", enrollment=EnrollmentAuthority(folder.parent / "operator")
             )

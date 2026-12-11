@@ -274,7 +274,7 @@ class ServerPanel(App):
                         yield Button("Закрепить имя", id="zrok-reserve")
                         yield Button("Запустить с zrok2", id="zrok-start")
                     yield Static(
-                        "Облачный бесплатный тариф: 5 ГБ/сутки, не безлимит. Публичный посредник завершает HTTPS. Аккаунты и файлы остаются на вашем сервере; панель управления через туннель не публикуется. Настройка выполняется при остановленном сервере.",
+                        "У myzrok.io бесплатный тариф — 5 ГБ/сутки. Для своего API ограничения задаёт его владелец, тариф myzrok.io не используется. HTTPS завершается на выбранном шлюзе. Настройки меняются при остановленном сервере.",
                         markup=False,
                     )
             with TabPane("Доступ", id="access"):
@@ -523,7 +523,12 @@ class ServerPanel(App):
         if ident == "zrok-account":
             import webbrowser
 
-            webbrowser.open("https://myzrok.io")
+            config = self.snapshot_value.get("zrok") or {}
+            webbrowser.open(
+                config.get("api")
+                if config.get("service_kind") == "self-hosted"
+                else "https://myzrok.io"
+            )
         elif ident == "zrok-save":
             values = {
                 "enabled": self.query_one("#zrok-auto", Checkbox).value,

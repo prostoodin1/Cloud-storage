@@ -17,9 +17,11 @@ class StandIn:
     def inventory(self):
         return {"ready": True}
 
-    def start(self, count):
+    def start(self, count, transport="mesh"):
         devices = make_devices(count)
-        self.commands.append(("start", count))
+        self.commands.append(
+            ("start", count) if transport == "mesh" else ("start", count, transport)
+        )
         return {"devices": devices}
 
     def stop(self):
@@ -78,3 +80,28 @@ def test_lab_plan_has_disjoint_subnets_and_unique_endpoints(count):
     assert len({d["network"] for d in devices if d["role"] != "relay"}) == 4
     assert sum(d["role"] == "owner" for d in devices) == 1
     assert all(d["ip"].startswith("10.21.") for d in devices if d["network"] == "mobile")
+
+
+def test_own_zrok_mode_is_explicit_and_never_accepts_arbitrary_commands():
+    manager = StandIn()
+    with TestClient(create_lab_app(manager, port=9030), base_url="http://127.0.0.1:9030") as client:
+        token = re.search('name="lab-token" content="([^"]+)"', client.get("/").text).group(1)
+        client.headers.update({"Origin": "http://127.0.0.1:9030", "X-Lab-Token": token})
+        assert (
+            client.post(
+                "/api/start", json={"devices": 12, "transport": "selfhost-zrok"}
+            ).status_code
+            == 200
+        )
+        assert manager.commands[-1] == ("start", 12, "selfhost-zrok")
+        assert (
+            client.post(
+                "/api/start", json={"devices": 12, "transport": "selfhost-zrok; echo bad"}
+            ).status_code
+            == 422
+        )
+        assert client.post("/api/action", json={"action": "restart-gateway"}).status_code == 200
+        assert (
+            client.post("/api/action", json={"action": "restart-gateway; echo bad"}).status_code
+            == 422
+        )

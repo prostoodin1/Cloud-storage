@@ -1,0 +1,23 @@
+# Our deployment overlay: keep OpenZiti client API reachable with its own PKI.
+services:
+  ziti-controller:
+    ports: !override
+      - "0.0.0.0:${ZITI_CTRL_PORT:-1280}:${ZITI_CTRL_PORT:-1280}"
+  rabbitmq:
+    environment:
+      RABBITMQ_DEFAULT_USER: zrok2
+      RABBITMQ_DEFAULT_PASS: ${ZROK2_AMQP_PASSWORD:?Set a private AMQP password}
+  zrok2-init:
+    environment:
+      ZROK2_AMQP_URL: amqp://zrok2:${ZROK2_AMQP_PASSWORD:?err}@rabbitmq:5672
+  caddy:
+    volumes: !override
+      - ./Caddyfile.public:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    command:
+      - |
+        xcaddy build v2.11.9 \
+          --with github.com/caddy-dns/cloudflare@a8737d095ad5a48ca031cea6ab704057dbc2d250 \
+          --output /usr/bin/caddy
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

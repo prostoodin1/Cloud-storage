@@ -1,0 +1,34 @@
+{
+  "services": {
+    "ziti-controller": {
+      "image": "docker.io/openziti/ziti-controller@sha256:279db01cf8fdc252a9fbe1d91bf3bb9fde329c59ab2ab71792055beebb356969"
+    },
+    "ziti-router-init": {
+      "image": "docker.io/openziti/ziti-controller@sha256:279db01cf8fdc252a9fbe1d91bf3bb9fde329c59ab2ab71792055beebb356969"
+    },
+    "ziti-router": {
+      "image": "docker.io/openziti/ziti-router@sha256:7680cf38b77a4b0302bfa74b9973d9a9afb44a74a48d383a3264a19b8641b73d"
+    },
+    "zrok2-init": {
+      "image": "docker.io/openziti/zrok2@sha256:5e23456fd036b06a4bed8911cdbfb48b33dbe2537e1b8d2f1c5bd38160a66125"
+    },
+    "zrok2-controller": {
+      "image": "docker.io/openziti/zrok2@sha256:5e23456fd036b06a4bed8911cdbfb48b33dbe2537e1b8d2f1c5bd38160a66125"
+    },
+    "zrok2-frontend": {
+      "image": "docker.io/openziti/zrok2@sha256:5e23456fd036b06a4bed8911cdbfb48b33dbe2537e1b8d2f1c5bd38160a66125"
+    },
+    "zrok2-metrics-bridge": {
+      "image": "docker.io/openziti/zrok2@sha256:5e23456fd036b06a4bed8911cdbfb48b33dbe2537e1b8d2f1c5bd38160a66125"
+    },
+    "rabbitmq": {
+      "image": "docker.io/library/rabbitmq@sha256:3c183621981f7b5535650833a7bb7abf79fcce7dec753bf31ff7d1d221fce2c2"
+    },
+    "postgresql": {
+      "image": "docker.io/library/postgres@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6"
+    },
+    "caddy": {
+      "image": "docker.io/library/caddy@sha256:8e55b867a920d1aa86d7889e73a4e06740443d6d8d7c85580f648af860c6169c"
+    }
+  }
+}

@@ -8,6 +8,7 @@ import threading
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -94,7 +95,9 @@ class LabManager:
             value["distro"] = self.distro
             return value
 
-    def start(self, count):
+    def start(self, count, transport="mesh"):
+        if transport not in {"mesh", "selfhost-zrok"}:
+            raise ValueError("Неизвестный транспорт стенда")
         make_devices(count)
         with self.lock:
             if self.process and self.process.poll() is None:
@@ -102,6 +105,24 @@ class LabManager:
             inventory = self.inventory()
             if not inventory["ready"]:
                 raise ValueError(inventory["message"])
+            if transport == "selfhost-zrok":
+                check = subprocess.run(
+                    [
+                        "wsl.exe",
+                        "-d",
+                        self.distro,
+                        "-u",
+                        "root",
+                        "--exec",
+                        "test",
+                        "-x",
+                        "/opt/cloud-storage-selfhost-lab/bin/zrok2",
+                    ],
+                    capture_output=True,
+                    timeout=10,
+                )
+                if check.returncode:
+                    raise ValueError("Подготовьте собственный zrok через prepare-selfhost-lab.ps1")
             source = subprocess.run(
                 [
                     "wsl.exe",
@@ -129,6 +150,7 @@ class LabManager:
                 "networks": [],
                 "events": [],
                 "transfers": [],
+                "transport": transport,
             }
             arguments = [
                 "wsl.exe",
@@ -152,7 +174,9 @@ class LabManager:
                 "ignore",
                 "-u",
                 "-m",
-                "fresh_storage.netlab.fabric",
+                "fresh_storage.netlab.selfhost"
+                if transport == "selfhost-zrok"
+                else "fresh_storage.netlab.fabric",
                 "--devices",
                 str(count),
                 "--run",
@@ -240,10 +264,11 @@ class LabManager:
 
 class Start(BaseModel):
     devices: int = 24
+    transport: Literal["mesh", "selfhost-zrok"] = "mesh"
 
 
 class Action(BaseModel):
-    action: str = Field(pattern="^(transfer|batch|toggle|shape|audit)$")
+    action: str = Field(pattern="^(transfer|batch|toggle|shape|audit|restart-gateway)$")
     device: str | None = Field(default=None, pattern="^(device-[0-9]{2}|relay-[ab])$")
     mib: int = Field(default=16, ge=1, le=512)
     down: bool | None = None
@@ -307,7 +332,11 @@ def create_lab_app(manager=None, port=9030):
     @app.post("/api/start")
     def start(value: Start):
         try:
-            return manager.start(value.devices)
+            return (
+                manager.start(value.devices)
+                if value.transport == "mesh"
+                else manager.start(value.devices, transport=value.transport)
+            )
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             raise HTTPException(400, str(error)) from None
 

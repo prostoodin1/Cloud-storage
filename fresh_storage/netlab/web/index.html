@@ -27,6 +27,12 @@
           Проверяем Cloud Storage через отдельные маршрутизаторы, NAT и сетевые
           фильтры.
         </p>
+        <label for="transport">Что проверяем</label>
+        <select id="transport">
+          <option value="mesh">Сеть участников — SSH</option>
+          <option value="selfhost-zrok">Свой zrok2 / OpenZiti</option>
+        </select>
+        <p id="transport-note" class="hint"></p>
         <label for="device-count">Устройств в частных сетях</label
         ><select id="device-count">
           <option value="12">12 устройств</option>
@@ -34,10 +40,11 @@
           <option value="48">48 устройств</option>
           <option value="64">64 устройства</option>
         </select>
-        <p class="hint">Плюс 2 независимых посредника</p>
+        <p class="hint" id="topology-note">Плюс 2 независимых посредника</p>
         <button id="start" class="primary">
           Запустить стенд <span>→</span></button
         ><button id="stop" class="secondary" disabled>Остановить</button>
+        <button id="restart-gateway" class="secondary" hidden>Перезапустить наш HTTPS-шлюз</button>
         <div id="environment" class="environment">Проверяю Linux-среду…</div>
         <div class="divider"></div>
         <div class="eyebrow">ПРОВЕРКА ПЕРЕДАЧИ</div>

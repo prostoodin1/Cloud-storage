@@ -156,7 +156,7 @@ class Fabric:
                 namespace=device.get("upstream_ns"),
             )
 
-    def build(self):
+    def build(self, network_only=False):
         # Refuse to alter the initial WSL netns even if someone invokes us directly.
         interfaces = json.loads(command("ip", "-j", "address", capture=True))
         if os.geteuid() != 0 or {item["ifname"] for item in interfaces} != {"lo"}:
@@ -238,6 +238,8 @@ class Fabric:
                     "progress": (index + 1) / len(self.devices),
                 }
             )
+        if network_only:
+            return
         relays = [
             {"id": d["mesh_id"], "host": d["ip"], "port": 2222}
             for d in self.devices

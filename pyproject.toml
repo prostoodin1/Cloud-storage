@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloud-storage-fresh"
-version = "0.8.0"
+version = "0.9.0"
 description = "A simple private file server and website"
 requires-python = ">=3.11"
 dependencies = [

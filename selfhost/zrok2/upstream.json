@@ -1,0 +1,11 @@
+{
+  "upstream": "https://github.com/openziti/zrok/tree/v2.0.12/docker/compose/zrok2-instance",
+  "tag": "v2.0.12",
+  "files": {
+    "compose.yml": "470992490822c2eb5b63ebd6e82eb623bae3703966a46db652164cd14b8a28fa",
+    "entrypoint-init.bash": "57442dc10fca53e9e5855b80c4e5e7b842500531518b236d04315bac17c22eb3",
+    ".env.example": "9b669846620748e5d2eaf4227079d4885c5661fe1b75d0b3ce5ecdebfc87abc8",
+    "Caddyfile": "dd62e3c2714fc520f6fa0496d125e7790b982393df31c7168ee163b261151b76",
+    "compose.caddy.yml": "698196d5e4ee3d0645daac9cdbc52a4affc4ee714938b16f642290fe0c60df99"
+  }
+}

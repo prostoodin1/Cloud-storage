@@ -42,11 +42,12 @@ function action(fn) {
     }
   };
 }
+const conn = (d) => d?.zrok || d?.mesh;
 const online = (d) =>
   d.powered !== false &&
   d.alive !== false &&
-  !!d.mesh &&
-  (d.role === "relay" || d.mesh?.relays?.length > 0);
+  !!conn(d) &&
+  (d.role === "relay" || conn(d)?.relays?.length > 0);
 function pick(id) {
   selected = id;
   editing = false;
@@ -147,10 +148,10 @@ function draw() {
     owner = state.devices.find((d) => d.role === "owner");
   if (current) {
     const a = positions.get(current.id);
-    for (const id of current.mesh?.relays || []) {
+    for (const id of conn(current)?.relays || []) {
       const d = state.devices.find((d) => d.mesh_id === id),
         b = d && positions.get(d.id),
-        gatewayId = current.mesh?.routes?.[id]?.gateway,
+        gatewayId = conn(current)?.routes?.[id]?.gateway,
         gateway = state.devices.find((d) => d.mesh_id === gatewayId),
         g = gateway && positions.get(gateway.id);
       if (a && b && g) {
@@ -164,8 +165,8 @@ function draw() {
     }
     if (current.job?.phase === "downloading") {
       const relay = state.devices.find((d) => d.mesh_id === current.job.route),
-        incoming = current.mesh?.routes?.[current.job.route]?.gateway,
-        outgoing = relay?.mesh?.forwarding?.[owner?.mesh_id]?.gateway,
+        incoming = conn(current)?.routes?.[current.job.route]?.gateway,
+        outgoing = conn(relay)?.forwarding?.[owner?.mesh_id]?.gateway,
         ids = [current.id,
           state.devices.find((d) => d.mesh_id === incoming)?.id,
           relay?.id,
@@ -285,10 +286,13 @@ function inspect() {
     ["Сеть", d.network],
     ["Уровней NAT", d.nat_depth],
     ["Network namespace", d.netns || "создаётся"],
-    ["Связей с посредниками", d.mesh?.relays?.length || 0],
-    ["Вступление в сеть", d.mesh?.enrollment || "Начальный узел"],
-    ["Помощь другим", bytes(d.mesh?.relay_bytes_today)],
-    ["Помощников через начальный узел", Object.values(d.mesh?.routes || {}).filter((r) => r.kind === "via_gateway").length],
+    ["Транспорт", conn(d)?.protocol || "Сеть участников SSH"],
+    ["Связей с посредниками", conn(d)?.relays?.length || 0],
+    ["Вступление в сеть", conn(d)?.enrollment || "Начальный узел"],
+    ...(d.zrok ? [["API", d.zrok.api], ["Среда zrok", d.zrok.environment_id || "Узел инфраструктуры"], ["Публикация", d.role === "owner" ? (d.zrok.publication_ready ? "Готова" : "Ожидание") : "HTTPS-клиент"]] : [
+      ["Помощь другим", bytes(conn(d)?.relay_bytes_today)],
+      ["Помощников через начальный узел", Object.values(conn(d)?.routes || {}).filter((r) => r.kind === "via_gateway").length],
+    ]),
     [
       "RTT",
       d.rtt_ms === null || d.rtt_ms === undefined ? "—" : d.rtt_ms + " мс",
@@ -297,7 +301,7 @@ function inspect() {
       "Принято / отправлено",
       bytes(d.traffic?.rx) + " / " + bytes(d.traffic?.tx),
     ],
-    ["Переподключений", d.mesh?.reconnects || 0],
+    ["Переподключений", conn(d)?.reconnects || 0],
   ];
   for (const [l, v] of pairs) $("details").append(detail(l, String(v)));
   if (!editing) {
@@ -329,8 +333,8 @@ function inspect() {
   if (d.audit) {
     for (const [key, label] of [
       ["owner_direct", "Прямой доступ к владельцу"],
-      ["relay_a", "Посредник A :2222"],
-      ["relay_b", "Посредник B :2222"],
+      ["relay_a", d.zrok ? "Наш HTTPS :443" : "Посредник A :2222"],
+      ["relay_b", d.zrok ? "Наш OpenZiti :3022" : "Посредник B :2222"],
       ["ordinary_port", "Обычный порт :8080"],
     ]) {
       const r = d.audit[key];
@@ -347,6 +351,13 @@ function render() {
     building = state.phase === "building",
     stopping = state.phase === "stopping";
   if (running) $("device-count").value = String(state.devices.length - 2);
+  if (running || building) $("transport").value = state.transport || "mesh";
+  const selfhost = $("transport").value === "selfhost-zrok";
+  $("transport-note").textContent = selfhost ? "Собственные API, OpenZiti и шлюз. Без NetFoundry; без тарифного лимита." : "Встроенная сеть участников Cloud Storage.";
+  $("topology-note").textContent = selfhost ? "Плюс наш zrok2 и клиент виртуального WAN" : "Плюс 2 независимых посредника";
+  $("transport").disabled = running || building || stopping;
+  $("restart-gateway").hidden = !selfhost;
+  $("restart-gateway").disabled = !running;
   $("empty").hidden = running || building;
   $("building").hidden = !building;
   $("building-text").textContent = state.message || "Создаю сети…";
@@ -445,7 +456,7 @@ $("start").onclick = action(async () => {
   busy = true;
   render();
   try {
-    state = await api("start", { devices: Number($("device-count").value) });
+    state = await api("start", { devices: Number($("device-count").value), transport: $("transport").value });
     selected = null;
     revision = "";
   } finally {
@@ -495,6 +506,8 @@ $("toggle").onclick = action(() =>
 $("audit").onclick = action(() =>
   api("action", { action: "audit", device: selected }),
 );
+$("transport").onchange = render;
+$("restart-gateway").onclick = action(() => api("action", {action:"restart-gateway"}));
 $("apply").onclick = action(async () => {
   await api("action", {
     action: "shape",

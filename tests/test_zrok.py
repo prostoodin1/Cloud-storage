@@ -207,3 +207,24 @@ def test_shutdown_keeps_control_until_tunnel_and_mesh_are_closed(tmp_path):
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
     assert calls == ["tunnel", "mesh", "control"]
+
+
+def test_selfhost_uses_separate_profile_per_api_without_changing_cloud(tmp_path):
+    import os
+
+    original = os.environ.get("USERPROFILE")
+    z = ZrokConfig(tmp_path)
+    cloud_profile = z.profile_root()
+    z.save(True, "https://api.our-zrok.example", "public", "cloud-storage-test")
+    first = z.profile_root()
+    assert first != cloud_profile and first.is_relative_to(z.folder)
+    env = z.env()
+    if os.name == "nt":
+        assert env["USERPROFILE"] == str(first)
+    assert os.environ.get("USERPROFILE") == original
+    assert not z.enabled_environment()
+    (first / ".zrok2").mkdir(parents=True, exist_ok=True)
+    (first / ".zrok2" / "environment.json").write_text("{}")
+    assert z.enabled_environment()
+    z.save(True, "https://second-zrok.example", "public", "cloud-storage-test")
+    assert z.profile_root() != first and not z.enabled_environment()

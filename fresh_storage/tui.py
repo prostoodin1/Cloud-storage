@@ -14,6 +14,7 @@ from textual.widgets import (
     Header,
     Input,
     Label,
+    LoadingIndicator,
     Log,
     Static,
     TabbedContent,
@@ -24,6 +25,24 @@ from textual.widgets import (
 from . import __version__
 from .manager import ServerController, create_profile
 from .profile import available_disks, path_from
+
+
+def attention_reasons(value):
+    """Actionable current conditions; ordinary stopped/offline states are not errors."""
+    reasons = {}
+    if value.get("state") == "unmanaged":
+        reasons["home"] = "Порт сервера занят другим процессом"
+    volumes = value.get("volumes", [])
+    if any(not item["online"] for item in volumes):
+        reasons["storage"] = "Папка хранения недоступна — проверьте подключение диска"
+    elif any(item["total"] and item["free"] / item["total"] < 0.05 for item in volumes):
+        reasons["storage"] = "На диске хранения осталось менее 5% свободного места"
+    if value.get("signup") and value.get("mail_configured") is False:
+        reasons["access"] = "Регистрация открыта, но отправка писем не настроена"
+    tunnel = value.get("public_tunnel") or {}
+    if tunnel.get("status") in {"error", "failed", "disconnected"}:
+        reasons["zrok"] = tunnel.get("detail") or "Публичное подключение прервано"
+    return reasons
 
 
 def human_size(value):
@@ -167,6 +186,13 @@ class ServerPanel(App):
     Input { margin-bottom: 1; }
     #notice { color: #c4f277; height: auto; padding: 0 2; }
     #state { text-style: bold; color: #c4f277; }
+    #activity { height: 1; margin: 0 2; color: #bdf05b; display: none; }
+    #attention { color: #ff6b6b; padding: 0 2; display: none; }
+    Button { border: round #52683b; background: #10160b; }
+    Button:hover { background: #25351a; border: round #bdf05b; }
+    Button:focus { text-style: bold; border: round #bdf05b; }
+    Button.-active { background: #bdf05b; color: #000000; }
+    Tab.-active { color: #bdf05b; text-style: bold; }
     #transfers { height: 10; }
     #volumes { height: 10; }
     #users { height: 10; }
@@ -206,10 +232,14 @@ class ServerPanel(App):
         self.last_log = None
         self.mesh_revision = None
         self.zrok_revision = None
+        self.action_error = None
+        self.read_error = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
+        yield LoadingIndicator(id="activity")
         yield Static("", id="notice", markup=False)
+        yield Static("", id="attention", markup=False)
         with TabbedContent(initial=self.initial_tab, id="tabs"):
             with TabPane("Главная", id="home"):
                 with VerticalScroll():
@@ -333,6 +363,33 @@ class ServerPanel(App):
     def message(self, value):
         self.query_one("#notice", Static).update(value)
 
+    def update_attention(self):
+        reasons = attention_reasons(self.snapshot_value)
+        if self.read_error:
+            reasons["home"] = self.read_error
+        if self.action_error:
+            reasons["journal"] = self.action_error
+        tabs = self.query_one("#tabs", TabbedContent)
+        for ident, title in {
+            "home": "Главная", "storage": "Хранилище", "zrok": "zrok2",
+            "access": "Доступ", "journal": "Журнал",
+        }.items():
+            label = Text(title)
+            if ident in reasons:
+                label.append("  !", style="bold #ff5252")
+            tab = tabs.get_tab(ident)
+            tab.label = label
+            tab.tooltip = reasons.get(ident)
+        warning = self.query_one("#attention", Static)
+        warning.update("\n".join("! " + reason for reason in reasons.values()))
+        warning.display = bool(reasons)
+
+    def update_activity(self):
+        self.query_one("#activity", LoadingIndicator).display = (
+            self.busy or self.checking_network
+            or self.snapshot_value.get("state") in {"starting", "stopping"}
+        )
+
     async def refresh_status(self):
         if self.refreshing:
             return
@@ -340,6 +397,9 @@ class ServerPanel(App):
         try:
             value = await asyncio.to_thread(self.controller.snapshot)
             self.snapshot_value = value
+            self.read_error = None
+            self.update_attention()
+            self.update_activity()
             state = value["state"]
             names = {
                 "unconfigured": "Настройте свой сервер",
@@ -490,12 +550,16 @@ class ServerPanel(App):
                 )
                 self.access_revision = access
             log = await asyncio.to_thread(self.controller.journal)
+            if self.action_error:
+                log += "\nПанель: " + self.action_error
             if log != self.last_log:
                 widget = self.query_one("#events", Log)
                 widget.clear()
                 widget.write_lines(log.splitlines())
                 self.last_log = log
         except Exception as error:
+            self.read_error = "Не удалось прочитать состояние: " + str(error)
+            self.update_attention()
             self.message("Не удалось прочитать состояние: " + str(error))
         finally:
             self.refreshing = False
@@ -504,6 +568,9 @@ class ServerPanel(App):
         if self.busy:
             return
         self.busy = True
+        self.action_error = None
+        self.update_activity()
+        self.update_attention()
         self.message("Выполняю…")
 
         async def work():
@@ -511,9 +578,11 @@ class ServerPanel(App):
                 await asyncio.to_thread(function)
                 self.message(success)
             except Exception as error:
+                self.action_error = "Не удалось выполнить действие: " + str(error)
                 self.message("Не удалось выполнить действие: " + str(error))
             finally:
                 self.busy = False
+                self.update_activity()
                 await self.refresh_status()
 
         self.run_worker(work(), group="owner-action", exclusive=True)
@@ -674,6 +743,9 @@ class ServerPanel(App):
         if self.checking_network:
             return
         self.checking_network = True
+        self.action_error = None
+        self.update_attention()
+        self.update_activity()
         self.message("Проверяю сеть. Управление сервером остаётся доступным.")
 
         async def work():
@@ -682,9 +754,11 @@ class ServerPanel(App):
                 if not self.busy:
                     self.message("Сеть проверена. Порты и настройки роутера не изменялись.")
             except Exception as error:
+                self.action_error = "Не удалось проверить сеть: " + str(error)
                 self.message("Не удалось проверить сеть: " + str(error))
             finally:
                 self.checking_network = False
+                self.update_activity()
                 await self.refresh_status()
 
         self.run_worker(work(), group="network-diagnosis", exclusive=True)

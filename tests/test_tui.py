@@ -5,7 +5,7 @@ import time
 from textual.widgets import Button, DataTable, Input, Static, TabbedContent, TextArea
 
 from fresh_storage.manager import ServerController, create_profile
-from fresh_storage.tui import ServerPanel, Setup, free_port
+from fresh_storage.tui import ServerPanel, Setup, attention_reasons, free_port
 
 
 async def wait_state(app, pilot, expected):
@@ -150,6 +150,50 @@ class PanelFixture:
 
     def start(self):
         self.state = "running"
+
+
+def test_attention_uses_current_conditions_not_normal_stopped_state():
+    assert attention_reasons({"state": "stopped"}) == {}
+    reasons = attention_reasons({
+        "state": "unmanaged", "signup": True, "mail_configured": False,
+        "volumes": [{"online": False, "free": 0, "total": 0}],
+        "public_tunnel": {"status": "disconnected", "detail": "Нет связи со шлюзом"},
+    })
+    assert set(reasons) == {"home", "storage", "access", "zrok"}
+    assert "storage" in attention_reasons({
+        "volumes": [{"online": True, "free": 4, "total": 100}]
+    })
+    assert attention_reasons({
+        "volumes": [{"online": True, "free": 5, "total": 100}]
+    }) == {}
+
+
+def test_badges_clear_after_recovery_and_spinner_tracks_work(tmp_path):
+    fixture = PanelFixture(tmp_path / "server.json")
+
+    async def scenario():
+        app = ServerPanel(fixture.config, controller=fixture)
+        async with app.run_test(size=(120, 45)) as pilot:
+            tabs = app.query_one("#tabs", TabbedContent)
+            fixture.state = "unmanaged"
+            await app.refresh_status()
+            assert "!" in str(tabs.get_tab("home").label)
+            assert tabs.get_tab("home").tooltip
+            fixture.state = "running"
+            await app.refresh_status()
+            assert "!" not in str(tabs.get_tab("home").label)
+            assert not app.query_one("#attention", Static).display
+            app.perform(lambda: (_ for _ in ()).throw(RuntimeError("Test failure")), "OK")
+            assert app.query_one("#activity").display
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert not app.query_one("#activity").display
+            assert "!" in str(tabs.get_tab("journal").label)
+            app.perform(lambda: None, "Готово")
+            await app.workers.wait_for_complete()
+            assert "!" not in str(tabs.get_tab("journal").label)
+
+    asyncio.run(scenario())
 
 
 def test_selected_account_does_not_change_during_confirmation(tmp_path):

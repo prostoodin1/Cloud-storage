@@ -1,5 +1,7 @@
 {
   "version": "0.9.2",
+  "release_status": "withdrawn: native TUI startup failed because the frozen bundle omitted textual.widgets._tab_pane",
+  "native_tui_startup": "failed; fix is tracked in 0.9.3",
   "release_source_commit": "24f92219c2110a0858cfc691fe214b47f9da4afd",
   "release": "https://github.com/prostoodin1/Cloud-storage/releases/tag/fresh-v0.9.2",
   "channel": "https://cloud-storage-updates.prosto-v-odin1.workers.dev/stable/manifest.json",

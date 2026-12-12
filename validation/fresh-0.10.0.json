@@ -1,0 +1,113 @@
+{
+  "version": "0.10.0",
+  "status": "local closed-test build; not published to stable update channel",
+  "source_commit": "adf74ac502834a201702f4fd7e7ce456abc504fc",
+  "python_tests": {
+    "collected": 136,
+    "passed": 136,
+    "execution": "complete suite covered in independent groups; affected groups repeated after fixes"
+  },
+  "ruff": "passed",
+  "git_diff_check": "passed",
+  "frozen_windows": {
+    "version": "0.10.0",
+    "offline_interface_check": "passed",
+    "tabs": 5,
+    "setup": true,
+    "native_terminal_start_and_exit": "passed, exit 0",
+    "inno_installer": "compiled"
+  },
+  "browser": {
+    "real_local_http_service": true,
+    "login": "passed",
+    "pairing_approval": "passed",
+    "signed_binding": "passed",
+    "javascript_errors": [],
+    "upstream_for_browser_test": "controlled fixture; real upstream tested separately"
+  },
+  "native_network": {
+    "success": true,
+    "physical_internet": false,
+    "topology": [
+      "home NAT",
+      "mobile double NAT / CGNAT"
+    ],
+    "real_native_zrok": "2.0.12",
+    "service_accounts": 1,
+    "separate_environments": 2,
+    "separate_addresses": 2,
+    "operator_token_distributed": false,
+    "transfers": [
+      {
+        "bytes": 33554432,
+        "sha256": "6a4c9e682116fa392b8d14e0c92c1146a06b49fc88ab5ece4a3c1e2a5fe327c4",
+        "tls_verified": true,
+        "central_login": true,
+        "upload_and_download": true,
+        "link_outage_between_chunks": true
+      },
+      {
+        "bytes": 33554432,
+        "sha256": "6a4c9e682116fa392b8d14e0c92c1146a06b49fc88ab5ece4a3c1e2a5fe327c4",
+        "tls_verified": true,
+        "central_login": true,
+        "upload_and_download": true,
+        "link_outage_between_chunks": true
+      }
+    ]
+  },
+  "native_client_secret_inspection": {
+    "success": true,
+    "installations": [
+      {
+        "device": "device-00",
+        "operator_secret_absent": true,
+        "device_credential_only": true
+      },
+      {
+        "device": "device-06",
+        "operator_secret_absent": true,
+        "device_credential_only": true
+      }
+    ]
+  },
+  "security_and_recovery_tests": [
+    "Cross-install environment/name/share isolation",
+    "Owner-only approval and CSRF",
+    "Ed25519 request proofs, replay rejection and signed binding",
+    "Short-lived audience-bound central login tickets and one-time redemption",
+    "Closed-server request creates no file session until approved",
+    "Idempotent enrollment, uncertain registration fails closed",
+    "Independent device revocation and address transfer",
+    "Windows DPAPI profile round-trip",
+    "Installation key, address and protected native profile survive update snapshot restoration"
+  ],
+  "artifacts": [
+    {
+      "name": "CloudStorage-Fresh-0.10.0-source.zip",
+      "bytes": 360318,
+      "sha256": "9dafbd61a2fa4397e6092f18b9cbd1f95b1131c201599b15ae4a01311510ff01"
+    },
+    {
+      "name": "CloudStorage-Setup-0.10.0.exe",
+      "bytes": 56311434,
+      "sha256": "69989192e66cfaae8d4d9d1702957360ef1fd67d8e590229416c5e4e01afd952"
+    },
+    {
+      "name": "CloudStorage-Update-0.10.0-windows-x64.zip",
+      "bytes": 64861122,
+      "sha256": "b33845e98c087d18c7adb10bd608bddb0128ff3ffa8980344040230b6e02cc3e"
+    }
+  ],
+  "limitations": [
+    "No public node or DNS zone deployed; network-service.json is intentionally absent from installer.",
+    "Physical internet and two physical networks not tested; Linux network namespaces provide the NAT/CGNAT test.",
+    "Native new-network test file size is 32 MiB in each direction; multi-gigabyte files were not re-tested in this new path.",
+    "Email delivery in the lab uses a private fixture; real central SMTP delivery remains to configure.",
+    "Windows native interface and DPAPI tested; end-to-end shared-account zrok test uses native Linux zrok2.",
+    "Installer compiled, not installed into the user profile by this task.",
+    "No Authenticode certificate.",
+    "Live native processes need temporary plaintext identity files; abnormal termination can leave a private runtime directory.",
+    "Interrupted upstream environment creation with unknown outcome needs operator reconciliation before retry."
+  ]
+}

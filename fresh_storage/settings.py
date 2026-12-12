@@ -9,6 +9,7 @@ class Settings:
     public_url: str = "http://127.0.0.1:8800"
     name: str = "Cloud Storage"
     signup: bool = True
+    access_mode: str = "open"
     minimum_free_bytes: int = 2 * 1024**3
     quota_bytes: int | None = None
     max_chunk_bytes: int = 8 * 1024**2
@@ -19,6 +20,8 @@ class Settings:
     mesh_network: Path | None = None
 
     def __post_init__(self):
+        if self.access_mode not in {"open", "closed"}:
+            raise ValueError("Invalid server access mode")
         value = urlsplit(self.public_url)
         if (
             value.scheme not in {"http", "https"}

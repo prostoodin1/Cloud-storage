@@ -146,6 +146,7 @@ class ServerController:
             url=value.get("url", settings.origin),
             port=port,
             signup=settings.signup,
+            access_mode=settings.access_mode,
             quota=settings.quota_bytes,
             mail_configured=bool(mail or os.environ.get("SMTP_HOST")),
             mail_config=str(mail) if mail else "",
@@ -322,7 +323,9 @@ class ServerController:
             atomic_json(mesh_path, value)
         self.event("Обновлены лимиты помощи общей сети.")
 
-    def save_access(self, origin, signup, quota_gb, mail_config=None, port=None):
+    def save_access(
+        self, origin, signup, quota_gb, mail_config=None, port=None, access_mode="open"
+    ):
         settings, _, old_port, _ = self.profile()
         if port is not None:
             if not 1 <= port <= 65535:
@@ -334,7 +337,7 @@ class ServerController:
                 and parsed.port == old_port
             ):
                 origin = f"{parsed.scheme}://{parsed.hostname}:{port}"
-        Settings(settings.directory, public_url=origin)
+        Settings(settings.directory, public_url=origin, access_mode=access_mode)
         if quota_gb is not None and quota_gb < 0:
             raise ValueError("Лимит должен быть неотрицательным.")
         pool = VolumePool(
@@ -347,6 +350,7 @@ class ServerController:
             value.update(
                 public_url=origin,
                 signup=signup,
+                access_mode=access_mode,
                 quota_bytes=quota_gb * 1024**3 if quota_gb is not None else None,
             )
             if mail_config is not None:

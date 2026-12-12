@@ -8,7 +8,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось определить версию.' }
     if (-not $InnoCompiler) { $InnoCompiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
     if (-not $SkipBundle) {
-        & $python -m PyInstaller --noconfirm --clean --console --onedir --name CloudStorage --collect-data fresh_storage --collect-data textual --copy-metadata textual --copy-metadata rich --hidden-import win32timezone --hidden-import textual.widgets._tab_pane --distpath dist --workpath build/frozen --specpath build packaging/fresh-entry.py
+        & $python -m PyInstaller --noconfirm --clean --console --onedir --name CloudStorage --collect-data fresh_storage --collect-data textual --copy-metadata textual --copy-metadata rich --hidden-import win32timezone --hidden-import textual.widgets._tab_pane --hidden-import textual.widgets._select --distpath dist --workpath build/frozen --specpath build packaging/fresh-entry.py
         if ($LASTEXITCODE -ne 0) { throw 'Сборка программы завершилась ошибкой.' }
     }
     $bundle = Join-Path $PSScriptRoot 'dist/CloudStorage'

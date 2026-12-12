@@ -16,6 +16,7 @@ from textual.widgets import (
     Label,
     LoadingIndicator,
     Log,
+    Select,
     Static,
     TabbedContent,
     TabPane,
@@ -41,6 +42,13 @@ def attention_reasons(value):
         reasons["storage"] = "На диске хранения осталось менее 5% свободного места"
     if value.get("signup") and value.get("mail_configured") is False:
         reasons["access"] = "Регистрация открыта, но отправка писем не настроена"
+    pending = sum(
+        1
+        for user in value.get("users", [])
+        if user.get("verified") and user.get("enabled") and not user.get("approved", 1)
+    )
+    if pending:
+        reasons["access"] = f"Ожидают разрешения на вход: {pending}"
     tunnel = value.get("public_tunnel") or {}
     if tunnel.get("status") in {"error", "failed", "disconnected"}:
         reasons["zrok"] = tunnel.get("detail") or "Публичное подключение прервано"
@@ -207,7 +215,9 @@ class ServerPanel(App):
     #setup-error { color: #ffb4a9; }
     """
 
-    def __init__(self, config, default_mail=None, controller=None, initial_tab="home", update_client=None):
+    def __init__(
+        self, config, default_mail=None, controller=None, initial_tab="home", update_client=None
+    ):
         super().__init__()
         self.register_theme(
             Theme(
@@ -326,7 +336,17 @@ class ServerPanel(App):
                     yield Input(id="listen-port", type="integer")
                     yield Label("Приватный файл почты — пусто для SMTP_* из окружения")
                     yield Input(id="mail-config")
-                    yield Checkbox("Разрешить регистрацию", id="signup")
+                    yield Select(
+                        [("Сервер: открытый", "open"), ("Сервер: закрытый", "closed")],
+                        value="open",
+                        allow_blank=False,
+                        id="access-mode",
+                    )
+                    yield Static(
+                        "Открытый — вход после подтверждения почты. Закрытый — после одобрения владельца.",
+                        markup=False,
+                    )
+                    yield Checkbox("Принимать новые регистрации и запросы", id="signup")
                     yield Label("Лимит одного аккаунта в ГиБ — пусто без отдельной квоты")
                     yield Input(id="quota", type="integer")
                     yield Button("Сохранить настройки", id="save-access")
@@ -443,8 +463,11 @@ class ServerPanel(App):
             reasons["journal"] = self.action_error
         tabs = self.query_one("#tabs", TabbedContent)
         for ident, title in {
-            "home": "Главная", "storage": "Хранилище", "zrok": "zrok2",
-            "access": "Доступ", "journal": "Журнал",
+            "home": "Главная",
+            "storage": "Хранилище",
+            "zrok": "zrok2",
+            "access": "Доступ",
+            "journal": "Журнал",
         }.items():
             label = Text(title)
             if ident in reasons:
@@ -458,7 +481,9 @@ class ServerPanel(App):
 
     def update_activity(self):
         self.query_one("#activity", LoadingIndicator).display = (
-            self.busy or self.checking_network or self.checking_updates
+            self.busy
+            or self.checking_network
+            or self.checking_updates
             or self.snapshot_value.get("state") in {"starting", "stopping"}
         )
 
@@ -583,7 +608,14 @@ class ServerPanel(App):
                 volumes.move_cursor(row=min(selected, volumes.row_count - 1))
             users = value.get("users", [])
             revision = tuple(
-                (item["id"], item["enabled"], item["verified"], item["email"]) for item in users
+                (
+                    item["id"],
+                    item["enabled"],
+                    item["verified"],
+                    item["email"],
+                    item.get("approved", 1),
+                )
+                for item in users
             )
             if revision != self.users_revision:
                 user_table = self.query_one("#users", DataTable)
@@ -597,7 +629,15 @@ class ServerPanel(App):
                     user_table.add_row(
                         Text(item["email"]),
                         "Подтверждена" if item["verified"] else "Ожидает письма",
-                        "Открыт" if item["enabled"] else "Отключён",
+                        (
+                            "Отключён"
+                            if not item["enabled"]
+                            else "Ожидает одобрения"
+                            if not item.get("approved", 1) and item["verified"]
+                            else "Ожидает почты"
+                            if not item.get("approved", 1)
+                            else "Открыт"
+                        ),
                         key=item["id"],
                     )
                 if selected_id:
@@ -608,6 +648,7 @@ class ServerPanel(App):
             access = (
                 value.get("url"),
                 value.get("signup"),
+                value.get("access_mode", "open"),
                 value.get("quota"),
                 value.get("mail_config"),
                 value.get("port"),
@@ -617,6 +658,7 @@ class ServerPanel(App):
                 self.query_one("#listen-port", Input).value = str(value.get("port", 8800))
                 self.query_one("#mail-config", Input).value = value.get("mail_config", "")
                 self.query_one("#signup", Checkbox).value = value["signup"]
+                self.query_one("#access-mode", Select).value = value.get("access_mode", "open")
                 self.query_one("#quota", Input).value = (
                     str(value["quota"] // 1024**3) if value.get("quota") is not None else ""
                 )
@@ -760,6 +802,7 @@ class ServerPanel(App):
         elif ident == "save-access":
             origin = self.query_one("#public-url", Input).value.strip()
             signup = self.query_one("#signup", Checkbox).value
+            access_mode = self.query_one("#access-mode", Select).value
             mail = self.query_one("#mail-config", Input).value.strip()
             raw_quota = self.query_one("#quota", Input).value.strip()
             try:
@@ -771,7 +814,7 @@ class ServerPanel(App):
                 )
                 return
             self.perform(
-                lambda: self.controller.save_access(origin, signup, quota, mail, port),
+                lambda: self.controller.save_access(origin, signup, quota, mail, port, access_mode),
                 "Настройки сохранены. Изменение адреса само по себе не публикует сервер.",
             )
         elif ident == "save-mesh":
@@ -790,7 +833,7 @@ class ServerPanel(App):
             index = self.query_one("#users", DataTable).cursor_row
             if index < len(self.users_rows):
                 user = dict(self.users_rows[index])
-                enabled = not bool(user["enabled"])
+                enabled = not bool(user["enabled"]) or not bool(user.get("approved", 1))
                 message = (
                     ("Разрешить доступ " if enabled else "Отключить доступ ")
                     + user["email"]
@@ -879,4 +922,14 @@ def verify_interface():
 
     with tempfile.TemporaryDirectory(prefix="cloud-storage-interface-check-") as folder:
         asyncio.run(scenario(folder))
-    print(json.dumps({"interface": "ok", "version": __version__, "tabs": 5, "setup": True, "network_used": False}))
+    print(
+        json.dumps(
+            {
+                "interface": "ok",
+                "version": __version__,
+                "tabs": 5,
+                "setup": True,
+                "network_used": False,
+            }
+        )
+    )

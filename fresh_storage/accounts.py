@@ -56,7 +56,7 @@ class Accounts:
             raise HTTPException(401, "Войдите в аккаунт")
         with self.db.connect() as db:
             user = db.execute(
-                "SELECT u.id,u.email,s.csrf,s.hash FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=? AND s.expires>? AND u.verified=1 AND u.enabled=1",
+                "SELECT u.id,u.email,s.csrf,s.hash FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=? AND s.expires>? AND u.verified=1 AND u.enabled=1 AND u.approved=1",
                 (digest(token), now()),
             ).fetchone()
         if not user:
@@ -74,12 +74,14 @@ class Accounts:
         ttl = (self.settings.session_days if remember else 1) * 86400
         with self.db.transaction() as db:
             user = db.execute(
-                "SELECT id,email,password,verified,enabled FROM users WHERE id=?", (user_id,)
+                "SELECT id,email,password,verified,enabled,approved FROM users WHERE id=?",
+                (user_id,),
             ).fetchone()
             if (
                 not user
                 or not user["verified"]
                 or not user["enabled"]
+                or not user["approved"]
                 or (expected_password is not None and user["password"] != expected_password)
             ):
                 raise HTTPException(401, "Данные входа изменились. Войдите снова")
@@ -143,8 +145,8 @@ class Accounts:
                 db.execute("UPDATE users SET password=? WHERE id=?", (encoded, user_id))
             else:
                 db.execute(
-                    "INSERT INTO users(id,email,password,created) VALUES(?,?,?,?)",
-                    (user_id, email, encoded, now()),
+                    "INSERT INTO users(id,email,password,created,approved) VALUES(?,?,?,?,?)",
+                    (user_id, email, encoded, now(), int(self.settings.access_mode == "open")),
                 )
         await self.deliver(user_id, email, "verify")
         return {
@@ -168,6 +170,10 @@ class Accounts:
             raise HTTPException(401, "Неверный email или пароль")
         if not user["verified"]:
             raise HTTPException(403, "Сначала подтвердите почту по письму")
+        if not user["approved"]:
+            raise HTTPException(
+                403, "Запрос отправлен владельцу сервера. Дождитесь разрешения на вход"
+            )
         return self.session(user["id"], remember, expected_password=user["password"])
 
     async def verify(self, value, password):
@@ -198,6 +204,15 @@ class Accounts:
                 raise HTTPException(400, "Аккаунт недоступен")
             db.execute("DELETE FROM sessions WHERE user=?", (user_id,))
             db.execute("DELETE FROM actions WHERE user=? AND purpose='verify'", (user_id,))
+        with self.db.connect() as db:
+            approved = db.execute("SELECT approved FROM users WHERE id=?", (user_id,)).fetchone()[0]
+        if not approved:
+            return JSONResponse(
+                {
+                    "pending": True,
+                    "message": "Почта подтверждена. Запрос отправлен владельцу сервера. После одобрения войдите с вашим паролем",
+                }
+            )
         return self.session(user_id)
 
     async def resend(self, email, purpose, request):

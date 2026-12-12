@@ -59,6 +59,8 @@ class Database:
             db.executescript(SCHEMA)
         # Additive migration: the original directory remains volume 'legacy'.
         with self.transaction() as db:
+            if "approved" not in {row["name"] for row in db.execute("PRAGMA table_info(users)")}:
+                db.execute("ALTER TABLE users ADD COLUMN approved INTEGER NOT NULL DEFAULT 1")
             for table in ("entries", "uploads", "garbage"):
                 if "volume" not in {
                     row["name"] for row in db.execute("PRAGMA table_info(" + table + ")")

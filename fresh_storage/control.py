@@ -73,12 +73,16 @@ class LocalControl:
                     control.server.should_exit = True
                     return
                 if self.path in {"/pause-update", "/resume-update"}:
-                    if self.path == "/resume-update" and getattr(control.app.state, "update_probe", False):
+                    if self.path == "/resume-update" and getattr(
+                        control.app.state, "update_probe", False
+                    ):
                         try:
                             control.app.state.files.recover()
                             control.app.state.update_probe = False
                         except Exception:
-                            return self.send_json(503, {"error": "Восстановление файлов ещё не завершено"})
+                            return self.send_json(
+                                503, {"error": "Восстановление файлов ещё не завершено"}
+                            )
                     control.app.state.update_gate.pause(self.path == "/pause-update")
                     self.send_json(200, control.app.state.update_gate.snapshot())
                     return
@@ -94,7 +98,8 @@ class LocalControl:
                         raise ValueError()
                     with control.app.state.db.transaction() as db:
                         if not db.execute(
-                            "UPDATE users SET enabled=? WHERE id=?", (int(enabled), ident)
+                            "UPDATE users SET enabled=?,approved=CASE WHEN ?=1 THEN 1 ELSE approved END WHERE id=?",
+                            (int(enabled), int(enabled), ident),
                         ).rowcount:
                             raise ValueError()
                         if not enabled:
@@ -123,7 +128,7 @@ class LocalControl:
             users = [
                 dict(row)
                 for row in db.execute(
-                    "SELECT id,email,enabled,verified FROM users ORDER BY created LIMIT 200"
+                    "SELECT id,email,enabled,verified,approved FROM users ORDER BY (verified=1 AND enabled=1 AND approved=0) DESC,created LIMIT 200"
                 )
             ]
             total_users = db.execute("SELECT count(*) FROM users").fetchone()[0]

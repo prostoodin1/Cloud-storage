@@ -35,6 +35,7 @@ def load_profile(path):
         public_url=value["public_url"],
         name=value.get("name", "Cloud Storage"),
         signup=value.get("signup", True),
+        access_mode=value.get("access_mode", "open"),
         quota_bytes=value.get("quota_bytes"),
         storage_directories=volumes,
         mesh_config=path_from(value["mesh_config"], path.parent)

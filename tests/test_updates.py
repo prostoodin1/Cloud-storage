@@ -59,7 +59,7 @@ def update_server(tmp_path, *, corrupt=False, truncated=False, newest=True, down
     url = f"http://127.0.0.1:{httpd.server_port}"
     data = {
         "schema": 1, "product": "cloud-storage-fresh", "channel": "stable",
-        "version": "0.10.0" if newest else "0.8.0",
+        "version": "99.0.0" if newest else "0.8.0",
         "files": [{"name": name, "url": url + "/" + name, "size": len(body),
                    "sha256": hashlib.sha256(body).hexdigest()} for name, body in files.items()],
     }

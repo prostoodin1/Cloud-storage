@@ -436,6 +436,9 @@ class SelfHostFabric(Fabric):
             [sys.executable, "-m", "fresh_storage.netlab.selfhost_gateway", hub / "gateway.json"],
         )
         self.wait_port(443)
+        self.start_devices(frontend)
+
+    def start_devices(self, frontend):
         self.stage("Подключаю независимые установки к нашему API", 0.8)
         (self.root / "commands").mkdir(exist_ok=True)
         for device in self.devices:

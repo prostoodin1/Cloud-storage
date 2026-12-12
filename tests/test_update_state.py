@@ -113,3 +113,38 @@ def test_missing_private_folder_can_be_recovered(installation):
     (state / ".server").rename(state / ".server.lost-by-failed-migration")
     assert restore(controller, saved) is None
     assert (state / ".server/instance.id").read_bytes() == original
+
+
+def test_managed_network_identity_and_encrypted_profile_survive_rollback(installation):
+    from fresh_storage.network_client import NetworkClient, canonical, protected_write
+
+    controller, _, _, state, _ = installation
+    client = NetworkClient(state)
+    ident = client.ident
+    protected_write(
+        client.binding_path,
+        canonical(
+            {
+                "installation": ident,
+                "url": "https://assigned.example.com",
+                "token": "per-install-fixture",
+            }
+        ),
+    )
+    with client.native_profile() as root:
+        folder = root / ".zrok2"
+        folder.mkdir()
+        (folder / "environment.json").write_text('{"fixture_identity":"keep"}')
+    expected = client.profile_path.read_bytes()
+    saved = snapshot(controller)
+    protected_write(client.binding_path, canonical({"installation": "broken"}))
+    client.profile_path.unlink()
+    restore(controller, saved)
+    restored = NetworkClient(state)
+    assert restored.ident == ident
+    assert restored.binding()["url"] == "https://assigned.example.com"
+    assert restored.profile_path.read_bytes() == expected
+    with restored.native_profile() as root:
+        assert (
+            json.loads((root / ".zrok2/environment.json").read_text())["fixture_identity"] == "keep"
+        )

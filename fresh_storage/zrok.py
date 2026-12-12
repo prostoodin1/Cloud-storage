@@ -12,6 +12,7 @@ import sys
 import tarfile
 import threading
 import urllib.request
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -100,6 +101,13 @@ class ZrokConfig:
         return value
 
     def save(self, enabled, api, namespace, name):
+        from .network_client import NetworkClient
+
+        network = NetworkClient(self.state)
+        if network.binding_path.exists():
+            bound = network.binding()
+            if (api, namespace, name) != (bound["api"], bound["namespace"], bound["name"]):
+                raise ValueError("Адрес этой установки управляется через кабинет Cloud Storage")
         value = {"enabled": enabled, "api": origin(api), "namespace": namespace, "name": name}
         if (
             type(enabled) is not bool
@@ -136,16 +144,17 @@ class ZrokConfig:
             self.run(["delete", "share", token])
         active.unlink(missing_ok=True)
 
-    def env(self):
+    def env(self, profile=None):
         result = dict(os.environ)
         value = self.read()
         result["ZROK2_API_ENDPOINT"] = value["api"]
-        if value["api"] != API and os.name == "nt":
-            profile = self.profile_root()
+        if profile is not None or (value["api"] != API and os.name == "nt"):
+            profile = profile or self.profile_root()
             profile.mkdir(parents=True, exist_ok=True, mode=0o700)
             # Go's Windows UserHomeDir uses USERPROFILE. Only this child gets it;
             # the user's existing cloud environment remains untouched.
             result["USERPROFILE"] = str(profile)
+            result["HOME"] = str(profile)
         return result
 
     def profile_root(self):
@@ -213,17 +222,22 @@ class ZrokConfig:
 
     def run(self, args, timeout=35):
         self.verify_binary()
+        from .network_client import NetworkClient
+
+        network = NetworkClient(self.state)
+        context = network.native_profile() if network.binding_path.exists() else nullcontext(None)
         try:
-            result = subprocess.run(
-                [str(self.binary), *args],
-                env=self.env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                **hidden(),
-            )
+            with context as profile:
+                result = subprocess.run(
+                    [str(self.binary), *args],
+                    env=self.env(profile),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    **hidden(),
+                )
         except subprocess.TimeoutExpired:
             raise RuntimeError("zrok2 не ответил вовремя. Проверьте сеть и аккаунт") from None
         if result.returncode:
@@ -235,6 +249,11 @@ class ZrokConfig:
 
     def enabled_environment(self):
         # Inspect only existence, never expose the account token or identity.
+        from .network_client import NetworkClient
+
+        network = NetworkClient(self.state)
+        if network.binding_path.exists():
+            return network.profile_path.exists()
         return (self.profile_root() / ".zrok2" / "environment.json").is_file()
 
     def enable(self, token):
@@ -292,8 +311,8 @@ class ZrokTunnel:
         self.closed = threading.Event()
         self.lock = threading.RLock()
         self.events = queue.Queue()
-        self._launch()
         try:
+            self._launch()
             self.url = self.events.get(timeout=45)
             if not self.url:
                 raise RuntimeError("zrok2 не выдал публичный адрес")
@@ -314,6 +333,13 @@ class ZrokTunnel:
 
     def _launch(self):
         value = self.config.read()
+        from .network_client import NetworkClient
+
+        network = NetworkClient(self.config.state)
+        self.profile_context = (
+            network.native_profile() if network.binding_path.exists() else nullcontext(None)
+        )
+        profile = self.profile_context.__enter__()
         self.process = subprocess.Popen(
             [
                 str(self.config.binary),
@@ -333,7 +359,7 @@ class ZrokTunnel:
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=self.config.env(),
+            env=self.config.env(profile),
             **hidden(),
         )
         process = self.process
@@ -385,6 +411,9 @@ class ZrokTunnel:
                 self.process.wait(timeout=4)
         if self.process and self.process.stdout:
             self.process.stdout.close()
+        if getattr(self, "profile_context", None):
+            self.profile_context.__exit__(None, None, None)
+            self.profile_context = None
         if self.share_token:
             try:
                 self.config.run(["delete", "share", self.share_token], timeout=15)

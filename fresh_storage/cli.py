@@ -24,9 +24,19 @@ def main():
     actions.add_argument(
         "--tui", action="store_true", help="Открыть терминальную панель управления"
     )
-    actions.add_argument("--setup-zrok", action="store_true", help="Открыть терминальную панель сразу на настройках zrok2")
-    actions.add_argument("--check-update", action="store_true", help="Проверить обновления без открытия панели")
-    actions.add_argument("--check-interface", action="store_true", help="Проверить компоненты панели без открытия окна")
+    actions.add_argument(
+        "--setup-zrok",
+        action="store_true",
+        help="Открыть терминальную панель сразу на настройках zrok2",
+    )
+    actions.add_argument(
+        "--check-update", action="store_true", help="Проверить обновления без открытия панели"
+    )
+    actions.add_argument(
+        "--check-interface",
+        action="store_true",
+        help="Проверить компоненты панели без открытия окна",
+    )
     parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--update-probe", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--version", action="version", version="%(prog)s " + __version__)
@@ -68,7 +78,11 @@ def main():
             if client is None:
                 raise ValueError("Канал обновлений не настроен")
             release = client.check()
-            print(json.dumps({"installed": __version__, "available": release.version if release else None}))
+            print(
+                json.dumps(
+                    {"installed": __version__, "available": release.version if release else None}
+                )
+            )
             return 0
         if args.tui or args.setup_zrok:
             from .tui import launch
@@ -115,7 +129,20 @@ def main():
         host, port = args.host or host, args.port if args.port is not None else port
         if not 1 <= port <= 65535:
             raise ValueError("Invalid port")
-        mailer = configured_mailer(args.mail_config or mail_config)
+        from .network_client import NetworkClient
+
+        if NetworkClient(settings.directory).binding_path.exists() and not args.check_mail:
+
+            class CentralMailer:
+                def send(self, *args):
+                    raise RuntimeError(
+                        "Используйте вход и восстановление через общий сайт Cloud Storage"
+                    )
+
+            mailer = CentralMailer()
+            settings = replace(settings, signup=False)
+        else:
+            mailer = configured_mailer(args.mail_config or mail_config)
         if args.check_mail:
             mailer.check()
             print("SMTP: подключение и авторизация работают. Письмо не отправлялось.")
@@ -203,7 +230,10 @@ def main():
             if getattr(tunnel, "temporary", True):
                 invalidate_sessions(settings)
         if args.tui or args.setup_zrok or args.check_interface:
-            logging.error("Не удалось открыть панель. Проверьте целостность установки (%s).", type(error).__name__)
+            logging.error(
+                "Не удалось открыть панель. Проверьте целостность установки (%s).",
+                type(error).__name__,
+            )
         else:
             logging.error(
                 "Не удалось подготовить сервер. Проверьте каталог хранения и SMTP-конфигурацию; секреты не выводятся."

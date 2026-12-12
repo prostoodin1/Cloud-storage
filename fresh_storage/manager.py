@@ -153,6 +153,7 @@ class ServerController:
             network=self.network_cached(),
             mesh_policy=mesh_policy,
             zrok=ZrokConfig(settings.directory).snapshot(),
+            network_account=self.network_account(),
         )
         volumes = []
         for root in settings.storage_directories or (settings.directory,):
@@ -291,6 +292,44 @@ class ServerController:
             self.event("Настройки zrok2 обновлены: " + action)
         self.event("Запрошена штатная остановка сервера; текущие запросы завершаются.")
 
+    def network_account(self):
+        from .network_client import NetworkClient
+
+        try:
+            return NetworkClient(self.profile()[0].directory).snapshot()
+        except (OSError, ValueError):
+            return {"status": "error"}
+
+    def pair_network(self, descriptor=None):
+        with self.launch_guard():
+            return self._pair_network(descriptor)
+
+    def _pair_network(self, descriptor=None):
+        from .network_client import NetworkClient
+
+        settings, _, port, _ = self.profile()
+        client = NetworkClient(settings.directory)
+        if self.snapshot()["state"] != "stopped":
+            raise ValueError("Остановите сервер перед привязкой к общей сети")
+        if descriptor:
+            client.configure(json.loads(Path(descriptor).read_text(encoding="utf-8-sig")))
+        return client.pair(port, settings.name)
+
+    def finish_network(self):
+        with self.launch_guard():
+            return self._finish_network()
+
+    def _finish_network(self):
+        from .network_client import NetworkClient
+
+        settings, _, _, _ = self.profile()
+        client = NetworkClient(settings.directory)
+        if self.snapshot()["state"] != "stopped":
+            raise ValueError("Остановите сервер перед завершением привязки")
+        if not client.poll():
+            raise ValueError("Подтвердите код в кабинете и повторите проверку")
+        client.apply(ZrokConfig(settings.directory))
+
     def user_access(self, ident, enabled):
         self.request("/user", {"id": ident, "enabled": enabled})
         self.event("Изменён доступ пользователя. При отключении сеансы и ссылки отозваны.")
@@ -328,6 +367,12 @@ class ServerController:
     ):
         settings, _, old_port, _ = self.profile()
         if port is not None:
+            from .network_client import NetworkClient
+
+            if port != old_port and NetworkClient(settings.directory).binding_path.exists():
+                raise ValueError(
+                    "Установка привязана к этому порту. Сначала перенесите привязку через кабинет"
+                )
             if not 1 <= port <= 65535:
                 raise ValueError("Укажите локальный порт от 1 до 65535.")
             parsed = urlsplit(origin)

@@ -218,6 +218,15 @@ $('file-input').onchange = run(async e => {
 });
 
 async function start() {
+  const central = new URLSearchParams(location.hash.slice(1)).get('cloud-login');
+  if (central) {
+    history.replaceState(null, '', location.pathname);
+    const envelope = JSON.parse(atob(central.replaceAll('-', '+').replaceAll('_', '/')));
+    const result = await api('/network/join', {method: 'POST', body: envelope});
+    if (result.csrf) { csrf = result.csrf; await enter(); }
+    else notice(result.message);
+    return;
+  }
   if (location.pathname.startsWith('/s/')) {
     $('welcome').hidden = true;
     const token = location.pathname.slice(3), item = await api('/public/' + token);
@@ -232,6 +241,13 @@ async function start() {
     $('reset-view').hidden = false;
     $('reset-view').querySelector('h1').textContent = location.pathname === '/verify' ? 'Задайте пароль для своей папки' : 'Новый пароль'; return;
   }
+  try {
+    const network = await api('/network/info');
+    if (network.managed) {
+      const link = document.createElement('a'); link.textContent = 'Войти через общий аккаунт Cloud Storage'; link.href = network.sign_in_url;
+      $('welcome').prepend(link); $('switch').hidden = true;
+    }
+  } catch { /* Local login remains available if the network is not configured. */ }
   try { await enter(); } catch { $('welcome').hidden = false; $('drive').hidden = true; }
 }
 run(start)();

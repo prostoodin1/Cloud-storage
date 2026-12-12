@@ -9,6 +9,7 @@ from textual.theme import Theme
 from textual.widgets import (
     Button,
     Checkbox,
+    Collapsible,
     DataTable,
     Footer,
     Header,
@@ -40,7 +41,11 @@ def attention_reasons(value):
         reasons["storage"] = "Папка хранения недоступна — проверьте подключение диска"
     elif any(item["total"] and item["free"] / item["total"] < 0.05 for item in volumes):
         reasons["storage"] = "На диске хранения осталось менее 5% свободного места"
-    if value.get("signup") and value.get("mail_configured") is False:
+    if (
+        value.get("signup")
+        and value.get("mail_configured") is False
+        and value.get("network_account", {}).get("status") != "linked"
+    ):
         reasons["access"] = "Регистрация открыта, но отправка писем не настроена"
     pending = sum(
         1
@@ -292,39 +297,56 @@ class ServerPanel(App):
                         yield Button("Убрать выбранную", id="remove-volume")
             with TabPane("zrok2", id="zrok"):
                 with VerticalScroll():
-                    yield Static("Публичный адрес через zrok2", classes="title")
-                    yield Static(
-                        "1. Установите zrok2. 2. Подключите аккаунт. 3. Сохраните имя и закрепите адрес. После этого обычная кнопка «Запустить» поднимет туннель автоматически.",
-                        markup=False,
-                    )
-                    yield Static("", id="zrok-status", markup=False)
+                    yield Static("Подключение Cloud Storage", classes="title")
+                    yield Static("", id="network-account", markup=False)
                     with Horizontal(classes="actions"):
-                        yield Button("Установить zrok2", id="zrok-install")
-                        yield Button("Аккаунт zrok", id="zrok-account")
-                    yield Label(
-                        "Токен аккаунта — только для первого подключения; не отправляйте его в чат"
-                    )
-                    yield Input(
-                        password=True,
-                        id="zrok-token",
-                        placeholder="Если аккаунт уже подключён, оставьте пустым",
-                    )
-                    yield Button("Подключить аккаунт", id="zrok-enable")
-                    yield Label("API zrok2 (готовое значение для облачного сервиса)")
-                    yield Input(value="https://api-v2.zrok.io", id="zrok-api")
-                    yield Label("Пространство имён")
-                    yield Input(value="public", id="zrok-namespace")
-                    yield Label("Имя постоянного адреса — латинские буквы, цифры и дефис")
-                    yield Input(id="zrok-name")
-                    yield Checkbox("Поднимать zrok2 вместе с сервером", value=True, id="zrok-auto")
-                    with Horizontal(classes="actions"):
-                        yield Button("Сохранить", id="zrok-save", variant="primary")
-                        yield Button("Закрепить имя", id="zrok-reserve")
-                        yield Button("Запустить с zrok2", id="zrok-start")
-                    yield Static(
-                        "У myzrok.io бесплатный тариф — 5 ГБ/сутки. Для своего API ограничения задаёт его владелец, тариф myzrok.io не используется. HTTPS завершается на выбранном шлюзе. Настройки меняются при остановленном сервере.",
-                        markup=False,
-                    )
+                        yield Button("Привязать сервер", id="network-pair", variant="primary")
+                        yield Button("Проверить привязку", id="network-finish")
+                    with Collapsible(
+                        title="Свой zrok / ручные настройки", collapsed=True, id="zrok-advanced"
+                    ):
+                        yield Input(
+                            id="network-service",
+                            placeholder="Файл настроек общей сети — для оператора стенда",
+                        )
+                        yield Static(
+                            "Публичный адрес через zrok2 — дополнительные настройки",
+                            classes="title",
+                        )
+                        yield Static(
+                            "1. Установите zrok2. 2. Подключите аккаунт. 3. Сохраните имя и закрепите адрес. После этого обычная кнопка «Запустить» поднимет туннель автоматически.",
+                            markup=False,
+                        )
+                        yield Static("", id="zrok-status", markup=False)
+                        with Horizontal(classes="actions"):
+                            yield Button("Установить zrok2", id="zrok-install")
+                            yield Button("Аккаунт zrok", id="zrok-account")
+                        yield Label(
+                            "Токен аккаунта — только для первого подключения; не отправляйте его в чат"
+                        )
+                        yield Input(
+                            password=True,
+                            id="zrok-token",
+                            placeholder="Если аккаунт уже подключён, оставьте пустым",
+                        )
+                        yield Button("Подключить аккаунт", id="zrok-enable")
+                        yield Label("API zrok2 (готовое значение для облачного сервиса)")
+                        yield Input(value="https://api-v2.zrok.io", id="zrok-api")
+                        yield Label("Пространство имён")
+                        yield Input(value="public", id="zrok-namespace")
+                        yield Label("Имя постоянного адреса — латинские буквы, цифры и дефис")
+                        yield Input(id="zrok-name")
+                        yield Checkbox(
+                            "Поднимать zrok2 вместе с сервером", value=True, id="zrok-auto"
+                        )
+                        with Horizontal(classes="actions"):
+                            yield Button("Сохранить", id="zrok-save", variant="primary")
+                            yield Button("Закрепить имя", id="zrok-reserve")
+                            yield Button("Запустить с zrok2", id="zrok-start")
+                        yield Static(
+                            "У myzrok.io бесплатный тариф — 5 ГБ/сутки. Для своего API ограничения задаёт его владелец, тариф myzrok.io не используется. HTTPS завершается на выбранном шлюзе. Настройки меняются при остановленном сервере.",
+                            markup=False,
+                        )
             with TabPane("Доступ", id="access"):
                 with VerticalScroll():
                     yield Static("Интернет и пользователи", classes="title")
@@ -536,6 +558,21 @@ class ServerPanel(App):
                 + ("\nПроверено: " + network["checked_at"] if network.get("checked_at") else "")
             )
             settings_locked = state in {"running", "starting", "stopping"}
+            network_account = value.get("network_account", {})
+            if network_account.get("status") == "linked":
+                network_text = "Привязан · " + network_account.get("url", "")
+            elif network_account.get("user_code"):
+                network_text = (
+                    "Откройте "
+                    + network_account.get("verification_url", "")
+                    + " · код "
+                    + network_account["user_code"]
+                )
+            else:
+                network_text = (
+                    "Общая сеть ещё не настроена оператором. Привязка не создаёт публичный шлюз."
+                )
+            self.query_one("#network-account", Static).update(network_text)
             zrok = value.get("zrok")
             if zrok:
                 self.query_one("#zrok-status", Static).update(
@@ -701,10 +738,52 @@ class ServerPanel(App):
 
         self.run_worker(work(), group="owner-action", exclusive=True)
 
+    def auto_pair_network(self, descriptor):
+        async def work():
+            try:
+                result = await asyncio.to_thread(self.controller.pair_network, descriptor or None)
+                await self.refresh_status()
+                if result.get("verification_url"):
+                    import webbrowser
+
+                    await asyncio.to_thread(webbrowser.open, result["verification_url"])
+                self.message("Подтвердите код в кабинете. Ожидаю привязку…")
+                for _ in range(120):
+                    await asyncio.sleep(5)
+                    from .network_client import NetworkClient, NetworkUnavailable
+
+                    settings = await asyncio.to_thread(lambda: self.controller.profile()[0])
+                    client = NetworkClient(settings.directory)
+                    try:
+                        linked = await asyncio.to_thread(client.poll)
+                    except NetworkUnavailable as error:
+                        if error.status in {403, 409}:
+                            raise
+                        self.message("Сервис подключения недоступен. Повторяю проверку…")
+                        continue
+                    if linked:
+                        self.perform(
+                            self.controller.finish_network,
+                            "Сервер привязан, zrok установлен и настроен",
+                        )
+                        return
+                self.message("Код истёк. Нажмите «Привязать сервер», чтобы получить новый")
+            except Exception as error:
+                self.message("Подключение не завершено: " + str(error))
+
+        self.run_worker(work(), group="network-pair", exclusive=True)
+
     def on_button_pressed(self, event):
         ident = event.button.id
         if ident == "check-updates":
             self.run_worker(self.check_updates(), group="update-check", exclusive=True)
+        elif ident == "network-pair":
+            descriptor = self.query_one("#network-service", Input).value.strip()
+            self.auto_pair_network(descriptor)
+        elif ident == "network-finish":
+            self.perform(
+                self.controller.finish_network, "Сервер привязан, zrok установлен и настроен"
+            )
         elif ident == "zrok-account":
             import webbrowser
 

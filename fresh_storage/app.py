@@ -70,6 +70,26 @@ def create_app(settings, mailer):
     files = Files(db, settings)
     accounts = Accounts(db, settings, mailer)
 
+    async def network_presence():
+        from .network_client import NetworkClient
+
+        client = NetworkClient(settings.directory)
+        if not client.binding_path.exists():
+            return
+        while True:
+            try:
+                if not app.state.update_gate.snapshot()["paused"]:
+                    tunnel = getattr(app.state, "public_tunnel", None)
+                    online = bool(
+                        tunnel
+                        and tunnel.snapshot().get("status") == "connected"
+                        and client.binding()["url"] == settings.origin
+                    )
+                    await asyncio.to_thread(client.heartbeat, settings.access_mode, online)
+            except (OSError, ValueError, RuntimeError):
+                pass
+            await asyncio.sleep(30)
+
     async def maintenance():
         while True:
             await asyncio.sleep(30)
@@ -88,14 +108,20 @@ def create_app(settings, mailer):
                 await asyncio.to_thread(files.recover)
             factory = getattr(app.state, "control_factory", None)
             mesh = getattr(app.state, "mesh_node", None)
-            control, cleaner = None, None
+            control, cleaner, presence = None, None, None
             try:
                 if mesh:
                     await mesh.start()
                 control = factory() if factory else None
                 cleaner = asyncio.create_task(maintenance())
+                if not getattr(app.state, "update_probe", False):
+                    presence = asyncio.create_task(network_presence())
                 yield
             finally:
+                if presence:
+                    presence.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await presence
                 if cleaner:
                     cleaner.cancel()
                     with suppress(asyncio.CancelledError):
@@ -157,6 +183,21 @@ def create_app(settings, mailer):
         return JSONResponse(
             {"detail": "Не удалось сохранить изменение. Повторите попытку"}, status_code=503
         )
+
+    @app.get("/api/network/info")
+    def network_info():
+        from .network_client import NetworkClient
+        client = NetworkClient(settings.directory)
+        if not client.binding_path.exists():
+            return {"managed": False}
+        return {"managed": True, "sign_in_url": client.service()["origin"] + "/?server=" + client.binding()["installation"]}
+
+    @app.post("/api/network/join")
+    async def network_join(request: Request):
+        from .network_client import accept_login
+
+        accounts.rate("central-login/" + accounts.source(request), 30, 600)
+        return await asyncio.to_thread(accept_login, settings, accounts, await request.json())
 
     @app.post("/api/register")
     async def register(body: Email, request: Request):

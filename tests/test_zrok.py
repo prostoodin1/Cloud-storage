@@ -168,6 +168,12 @@ def test_terminal_zrok_tab_and_saved_preferences(tmp_path):
             assert app.query_one("#zrok-token", Input).password
             app.query_one("#zrok-name", Input).value = "my-cloud-storage"
             app.query_one("#zrok-auto", Checkbox).value = True
+            from textual.widgets import Collapsible
+
+            app.query_one("#zrok-advanced", Collapsible).collapsed = False
+            await pilot.pause()
+            app.query_one("#zrok-save").scroll_visible(animate=False)
+            await pilot.pause()
             await pilot.click("#zrok-save")
             for _ in range(50):
                 if ZrokConfig(tmp_path / "state").path.exists():
